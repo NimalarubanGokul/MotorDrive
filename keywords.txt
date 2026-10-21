@@ -1,0 +1,12 @@
+# Class Name
+MotorDrive	KEYWORD1
+
+# Methods / Functions
+begin	KEYWORD2
+forward	KEYWORD2
+backward	KEYWORD2
+left	KEYWORD2
+right	KEYWORD2
+stop	KEYWORD2
+distance	KEYWORD2
+smartNavigate	KEYWORD2
