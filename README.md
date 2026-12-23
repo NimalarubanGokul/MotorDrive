@@ -70,6 +70,3 @@ Included sketches under **File > Examples > MotorDrive**:
 * **Dependencies:** [NewPing Library](https://github.com/teckel12/arduino-new-ping) (guarded for AVR / explicit opt-in builds) and `Wire`.
 * **License:** Released under the [MIT License](LICENSE).
 
-```
-
-```
