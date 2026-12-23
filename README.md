@@ -1,4 +1,3 @@
-```markdown
 # MotorDrive
 
 **MotorDrive** is an Arduino library for controlling dual DC motor drivers (**L298N**, **L293D**, **TB6612FNG**, and **MX1508**) with optional **NewPing** ultrasonic distance filtering and non-blocking **MPU-6050 / MPU-6500 / MPU-9250** gyro turning.
