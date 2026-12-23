@@ -4,7 +4,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 
-// Allows users to disable NewPing do avoid pin conflicts
+// Allows users to disable NewPing to avoid pin conflicts
 #if !defined(MOTORDRIVE_NO_NEWPING)
   #if defined(ARDUINO_ARCH_AVR) || defined(MOTORDRIVE_USE_NEWPING)
     #include <NewPing.h>
