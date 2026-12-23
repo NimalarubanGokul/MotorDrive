@@ -1,32 +1,45 @@
-/*
-  MotorCalibration Example
-  Use this to verify motor wiring and direction.
-*/
-
 #include <MotorDrive.h>
 
 // Pins: IN1, IN2, IN3, IN4
-MotorDrive bot(8, 10, 11, 12); 
+// Switch to DRIVER_MX1508 when using an MX1508 dual H-bridge
+MotorDrive drive(3, 5, 6, 9, DRIVER_CLASSIC_PWM);
 
 void setup() {
-  bot.begin();
-  delay(2000); // Time to clear the bench
+  Serial.begin(115200);
+  drive.begin();
+
+  // Optional left/right PWM trim (0-255 max duty)
+  drive.setTrim(200, 175);
+
+  Serial.println("MotorDrive v2.0.0 Calibration Started");
+
+  Serial.println("Forward");
+  drive.forward(65);
+  delay(1200);
+  drive.stop(true);
+  delay(600);
+
+  Serial.println("Backward");
+  drive.backward(65);
+  delay(1200);
+  drive.stop(true);
+  delay(600);
+
+  Serial.println("Left");
+  drive.left(65);
+  delay(800);
+  drive.stop(true);
+  delay(600);
+
+  Serial.println("Right");
+  drive.right(65);
+  delay(800);
+  drive.stop(true);
+  delay(600);
+
+  Serial.println("Calibration Complete");
 }
 
 void loop() {
-  // Test forward
-  bot.forward(50); delay(1000);
-  bot.stop(); delay(500);
-
-  // Test backward
-  bot.backward(50); delay(1000);
-  bot.stop(); delay(500);
-
-  // Test pivot left
-  bot.left(50); delay(1000);
-  bot.stop(); delay(500);
-
-  // Test pivot right
-  bot.right(50); delay(1000);
-  bot.stop(); delay(2000);
+  // Idle after one-shot calibration pass
 }
