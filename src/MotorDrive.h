@@ -191,8 +191,8 @@ class MotorDrive {
     unsigned long _lastPingMs = 0;
 
     // Output shaping
-    uint8_t _leftMax  = 200;
-    uint8_t _rightMax = 175;
+    uint8_t _leftMax  = 255;
+    uint8_t _rightMax = 255;
     uint8_t _minDuty  = 0;
     uint16_t _pwmRange = 255;
     uint16_t _rampRate = 0;
