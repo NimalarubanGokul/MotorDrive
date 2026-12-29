@@ -4,6 +4,25 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include "MotorDriveIMU.h"
+#include "MotorDriveISR.h"
+
+// Non-blocking echo on a pin without an external interrupt (AVR only). Define before
+// the include, in one file only. Conflicts with SoftwareSerial.
+#if defined(MOTORDRIVE_USE_PCINT) && defined(ARDUINO_ARCH_AVR)
+  #include <avr/interrupt.h>
+  #ifdef PCINT0_vect
+    ISR(PCINT0_vect) { MotorDriveISR::echoChange(); }
+  #endif
+  #ifdef PCINT1_vect
+    ISR(PCINT1_vect) { MotorDriveISR::echoChange(); }
+  #endif
+  #ifdef PCINT2_vect
+    ISR(PCINT2_vect) { MotorDriveISR::echoChange(); }
+  #endif
+  #define MOTORDRIVE_PCINT_ENABLED true
+#else
+  #define MOTORDRIVE_PCINT_ENABLED false
+#endif
 
 // NewPing is only used by code in this header, so these switches work when
 // defined in the sketch before #include <MotorDrive.h>.
@@ -48,6 +67,8 @@ enum Direction {  // compass headings in degrees
 };
 
 enum HeadingMode { HEADING_IDLE, HEADING_ALIGN, HEADING_MOVE };
+
+struct Pose { float x, y, theta; };  // cm, cm, degrees (CCW)
 
 struct CompassCalibration { float offsetX, offsetY, scaleX, scaleY; };
 
@@ -157,6 +178,48 @@ class MotorDrive {
     bool moveWest(int speed = 55, unsigned long ms = 0) { return moveTo(DIR_WEST, speed, ms); }
     bool moveNorthWest(int speed = 55, unsigned long ms = 0) { return moveTo(DIR_NORTHWEST, speed, ms); }
 
+    // Arcade and kinematics
+    void driveArcade(int throttle, int turn);                  // -100..100, +turn = right
+    bool setWheelVelocity(float linearMps, float angularRadps);  // +angular = left (ROS)
+    void setWheelSpeed(float leftCmS, float rightCmS);
+    void setWheelRPM(float leftRpm, float rightRpm);
+    void setMaxWheelSpeed(float cmPerSec);   // measured speed at full power
+    void setVelocityPID(float kp, float ki, float kd = 0);
+    void setCommandTimeout(unsigned long ms);  // stop if velocity commands stop; 0 = off
+    bool speedFault() const;
+
+    // Encoders and odometry. A pins must support attachInterrupt().
+    bool attachEncoders(int leftA, int rightA, int leftB = -1, int rightB = -1);
+    void setEncoderInverted(bool left, bool right);  // quadrature only
+    void setEncoderDebounce(unsigned long us);
+    void setOdometry(float wheelDiameterCm, float ticksPerRev, float trackWidthCm);
+    void setTrackWidth(float cm);
+    void resetEncoders();
+    void resetOdometry();
+    long leftTicks() const;
+    long rightTicks() const;
+    float leftSpeed() const;   // cm/s
+    float rightSpeed() const;
+    float leftRPM() const;
+    float rightRPM() const;
+    Pose getPose() const;
+    float getDistanceCm() const;
+    bool moveDistance(float cm, int speed = 55);  // non-blocking; negative = backward
+    bool isMovingDistance() const;
+    bool moveFailed() const;
+
+    // External yaw (BNO085, ICM-20948, your own filter...). Degrees, CCW positive.
+    void setExternalYaw(float yawDeg);
+    void setExternalYawInverted(bool inverted);  // for clockwise-positive sources
+    void setExternalYawTimeout(unsigned long ms);
+    void useInternalYaw();
+    bool headingAvailable() const;
+
+    // HC-SR04 style sensor timed by interrupt (no NewPing needed)
+    bool beginEchoSensor(int trig, int echo, int maxDistCm = 200) {
+      return beginEchoImpl(trig, echo, maxDistCm, MOTORDRIVE_PCINT_ENABLED);
+    }
+
     // Turn tuning
     void setGyroDeadband(float dps);
     void setTurnSlowdown(float angleDeg, int speed);
@@ -191,8 +254,8 @@ class MotorDrive {
     unsigned long _lastPingMs = 0;
 
     // Output shaping
-    uint8_t _leftMax  = 255;
-    uint8_t _rightMax = 255;
+    uint8_t _leftMax  = 200;
+    uint8_t _rightMax = 175;
     uint8_t _minDuty  = 0;
     uint16_t _pwmRange = 255;
     uint16_t _rampRate = 0;
@@ -260,6 +323,51 @@ class MotorDrive {
     unsigned long _lastGyroMs = 0;
     unsigned long _turnStartMs = 0;
     unsigned long _fallbackMs = 2500;
+
+    // External yaw
+    bool _extActive = false, _extInverted = false;
+    float _extLast = 0;
+    unsigned long _extMs = 0, _extTimeoutMs = 250;
+
+    // Encoders and odometry
+    bool _hasEncoders = false;
+    float _cmPerTick = 0, _circumferenceCm = 0, _trackCm = 0;
+    float _x = 0, _y = 0, _theta = 0, _travelCm = 0, _odomYaw = 0;
+    long _odomTicks[2] = {0, 0};
+    long _speedTicks[2] = {0, 0};
+    unsigned long _speedTickUs[2] = {0, 0};
+    unsigned long _speedMs = 0;
+    float _speed[2] = {0, 0};
+
+    // Velocity control
+    bool _velocityActive = false, _speedFault = false;
+    float _target[2] = {0, 0}, _integ[2] = {0, 0}, _pidPrev[2] = {0, 0};
+    float _kp = 1.0f, _ki = 2.0f, _kd = 0.0f, _maxSpeed = 50.0f;
+    unsigned long _targetStartMs[2] = {0, 0};
+    unsigned long _cmdMs = 0, _cmdTimeoutMs = 0;
+
+    // Distance moves
+    bool _distActive = false, _moveFailed = false, _distUsesYaw = false;
+    float _distGoalCm = 0, _distYaw = 0;
+    int _distSign = 1, _distSpeed = 55;
+    long _distStart[2] = {0, 0}, _distLast[2] = {0, 0};
+    unsigned long _distTickMs[2] = {0, 0};
+
+    // Echo sensor
+    bool _echoMode = false;
+    int _trigPin = -1, _maxDistCm = 200;
+    unsigned long _trigUs = 0;
+
+    bool beginEchoImpl(int trig, int echo, int maxDistCm, bool pinChange);
+    void serviceEcho();
+    void storePing(int cm);
+    void applyYawDelta(float deltaDeg);
+    void checkYawSource();
+    void serviceOdometry();
+    void serviceVelocity(unsigned long nowMs);
+    void driveVelocity(float dt);
+    unsigned long tickTime(uint8_t i) const;
+    void serviceDistance(unsigned long nowMs);
 
     long pctToDuty(int pct, uint8_t maxPwm) const;
     long scalePwm(uint8_t pwm) const;
