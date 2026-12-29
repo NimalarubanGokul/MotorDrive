@@ -22,6 +22,28 @@ void loop() {
 }
 ```
 
+## Wokwi simulations
+
+Ready-made Arduino Uno projects are in `extras/wokwi/`. LEDs stand in for the motor driver
+inputs (green = forward, red = reverse).
+
+| Folder | Shows | Interact with | Run in browser |
+|---|---|---|---|
+| `01_motors` | Tank drive and ramping | Watch the LEDs | [Open](https://wokwi.com/projects/484729017192721409) |
+| `02_gyro` | `driveStraight()` and `turnAngle()` with an MPU6050 | MPU6050 rotation Z slider | [Open](https://wokwi.com/projects/484729415443046401) |
+| `03_sonar` | Non-blocking ultrasonic stop | HC-SR04 distance slider | [Open](https://wokwi.com/projects/484729687084052481) |
+| `04_encoders` | `moveDistance()` with fake encoder pulses | Serial Monitor | [Open](https://wokwi.com/projects/484729992140028929) |
+
+To build one yourself:
+
+1. Create a new Arduino Uno project on [wokwi.com](https://wokwi.com).
+2. Replace `sketch.ino` and `diagram.json` with the two files from the folder.
+3. Upload every file from the library's `src/` folder into the project.
+4. Press the play button.
+
+Not covered: the MPU9250 compass, SPI, IMU interrupts and wake-on-motion, and real motor
+or wheel behaviour.
+
 ## Wiring
 
 The pins below match the examples on an Uno. Always connect the driver ground to the board ground,
@@ -138,6 +160,53 @@ with the `set...` methods rather than raw register writes before it.
 
 On an Uno, SPI uses D10-D13, which clashes with the sonar pins in examples 04 and 05 (D11, D12).
 Move the sonar if you need both. SPI needs 3.3 V logic levels.
+
+## Encoders, distance and speed
+
+```cpp
+robot.attachEncoders(2, 3);            // or (2, 3, leftB, rightB) for quadrature
+robot.setOdometry(6.5f, 20, 13.0f);    // wheel cm, pulses per turn, track cm
+robot.moveDistance(100);               // non-blocking
+robot.setWheelRPM(80, 80);             // PID speed hold
+Pose p = robot.getPose();              // x forward, y left, theta CCW
+```
+
+* Keep calling `update()`. One encoder pair per sketch.
+* The A pins need external interrupts (Uno: D2 and D3 only), so move motor pins off them.
+* Single-channel encoders take direction from the last command; pushing the robot by hand
+  is not measured correctly. With quadrature, roll forward and check both counts rise,
+  otherwise use `setEncoderInverted()`.
+* Measure `setMaxWheelSpeed()` on your robot; it sets the feed-forward.
+* Missing ticks stop the motors: see `moveFailed()` and `speedFault()`.
+* Odometry takes rotation from the gyro or external yaw when available, else from the wheels.
+
+## Arcade and velocity commands
+
+| Method | Units |
+|---|---|
+| `driveArcade(throttle, turn)` | -100 to 100; positive turn = right |
+| `setWheelVelocity(linear, angular)` | m/s, rad/s; positive angular = left (ROS convention) |
+| `setWheelSpeed(left, right)` | cm/s |
+| `setCommandTimeout(ms)` | Stops if velocity commands stop arriving |
+
+Without encoders these run open loop from `setMaxWheelSpeed()`. Angular velocity needs
+`setTrackWidth()` or `setOdometry()`.
+
+## External yaw
+
+Call `setExternalYaw(deg)` with each new reading (counter-clockwise positive, any wrap range).
+`driveStraight()`, `turnAngle()`, `moveDistance()` and odometry then use it. Steering stops if
+readings are older than 250 ms. `useInternalYaw()` switches back.
+
+## Non-blocking sonar
+
+```cpp
+robot.beginEchoSensor(11, 2);   // trig, echo (interrupt pin)
+```
+
+`startDistance()` then never waits for the echo (only the 10 us trigger pulse). On AVR pins
+without an external interrupt, `#define MOTORDRIVE_USE_PCINT` before the include, in one file.
+This conflicts with SoftwareSerial. An HC-SR04 echo is 5 V: divide it down for 3.3 V boards.
 
 ## NewPing on non-AVR boards
 
