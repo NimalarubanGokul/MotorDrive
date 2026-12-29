@@ -1,8 +1,19 @@
+[![Arduino CI](https://github.com/NimalarubanGokul/MotorDrive/actions/workflows/arduino-ci.yml/badge.svg)](https://github.com/NimalarubanGokul/MotorDrive/actions/workflows/arduino-ci.yml)
+
 # MotorDrive
 
 Arduino library for dual DC motor drivers (**L298N**, **L293D**, **TB6612FNG**, **MX1508 / TC1508A**)
 with optional **NewPing** ultrasonic sensing and **MPU-6050 / 6500 / 9250** gyro control.
 
+## Why MotorDrive vs. Other DC Motor Libraries
+
+| Dimension | `AlashMotorControlLite` | `PWMMotorControl` | `MotorDrive` (v2.3.0) |
+| :--- | :--- | :--- | :--- |
+| **Core Focus** | Broad driver mode coverage & multilingual examples | Encoder distance driving & ASCII/IMU serial output | Modular C++ (`Core`, `Motion`, `IMU`, `ISR`), deadzone calibration, CSV/diagram telemetry |
+| **CI & Verification** | GitHub Actions build checks | Arduino Registry & multi-board support | Multi-architecture CI matrix (AVR, ESP32, UNO R4) & Wokwi hardware simulations |
+| **Best Fit** | Projects needing simple `-100..100` speed wrappers | Distance-based driving & bench slip diagnostics | Robotics projects needing ISR/IMU fusion, PID speed control, and simulated test rigs | 
+
+Comparison reflects default library architectures as of v2.3.0; all three libraries can be extended for custom hardware.
 ## Quick start
 
 ```cpp
@@ -20,6 +31,15 @@ void loop() {
   drive.update();
   drive.driveTank(60, 40);  // gentle right curve
 }
+```
+
+## Calibration & Diagnostics (v2.3.0)
+
+```cpp
+MotorDrive::DeadzoneResult dz = drive.calibrateDeadzone(40, 160, 120);
+drive.setMotorTrim(255, 250);
+drive.setMinPwm(dz.valid ? dz.leftMinPwm : 70);
+drive.printDiagnostics(Serial, MotorDrive::DiagnosticsFormat::CSV);
 ```
 
 ## Wokwi simulations
@@ -40,7 +60,6 @@ To build one yourself:
 2. Replace `sketch.ino` and `diagram.json` with the two files from the folder.
 3. Upload every file from the library's `src/` folder into the project.
 4. Press the play button.
-
 
 ## Wiring
 
@@ -95,8 +114,10 @@ Mount it flat, chip facing up (or call `setGyroInverted(true)`). Call `Wire.begi
 | `driveTank(l, r)` | -100 to 100 per side |
 | `setPWM(l, r)` | Raw PWM; ignores trim and min duty, still ramped |
 | `stop(brake)` | Immediate. Brakes on MX1508 and on ENA/ENB wiring |
-| `setTrim(l, r)` | Max PWM per side, 0-255 (default 255, 255) |
-| `setMinDuty(pwm)` | Maps 1-100 % onto min..max |
+| `setTrim(l, r)` / `setMotorTrim(l, r)` | Max PWM per side, 0-255 (default 255, 255) |
+| `setMinDuty(pwm)` / `setMinPwm(pwm)` | Maps 1-100 % onto min..max |
+| `calibrateDeadzone(start, max, stepMs)` | Finds breakout PWM using encoders or gyro yaw |
+| `printDiagnostics(stream, fmt)` | Streams `CSV` or `DIAGRAM` telemetry with slip flag |
 | `setRampRate(pctPerSec)` | Needs `update()`. Gyro turns are not ramped |
 | `setPwmRange(max)` | For 10/12-bit PWM; also call your core's `analogWriteResolution()` |
 | `driveStraight(speed)` | Holds the heading at the first call; negative = backward |
