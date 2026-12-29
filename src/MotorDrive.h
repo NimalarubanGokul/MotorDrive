@@ -91,6 +91,11 @@ class MotorDrive {
     MotorDrive(int in1, int in2, int in3, int in4,
                DriverMode mode = DRIVER_CLASSIC_PWM);
 
+    // 4-wheel (4WD) constructor: mirrors left/right PWM to front and rear axles.
+    MotorDrive(int flIn1, int flIn2, int frIn1, int frIn2,
+               int rlIn1, int rlIn2, int rrIn1, int rrIn2,
+               DriverMode mode = DRIVER_CLASSIC_PWM);
+
 #if MOTORDRIVE_HAS_NEWPING
     MotorDrive(int in1, int in2, int in3, int in4,
                int trig, int echo, int maxDist = 200,
@@ -109,7 +114,9 @@ class MotorDrive {
 
     // Drivers with dedicated enable pins (PWM goes to ENA/ENB, IN pins are digital).
     void setEnablePins(int enA, int enB);
+    void setRearEnablePins(int enRL, int enRR);
     void setDriverMode(DriverMode mode);
+    bool is4WD() const { return _has4WD; }
 
     // Output shaping. All PWM values here use the 0-255 scale.
     void setTrim(uint8_t leftMax, uint8_t rightMax);
@@ -125,6 +132,12 @@ class MotorDrive {
                                      uint16_t stepMs = 120);
     void printDiagnostics(Stream &out,
                           DiagnosticsFormat fmt = DiagnosticsFormat::CSV) const;
+
+    // Positional PID (tick-based closed-loop positioning)
+    void setPositionPID(float kp, float ki, float kd, long toleranceTicks = 3);
+    bool moveToTicks(long leftTargetTicks, long rightTargetTicks, int maxSpeed = 70);
+    bool isMovingToPosition() const;
+    void cancelPositionMove();
 
     // Motion, in percent
     void forward(int p);
@@ -258,6 +271,9 @@ class MotorDrive {
 
     int _in1, _in2, _in3, _in4;
     int _enA = -1, _enB = -1;
+    bool _has4WD = false;
+    int _rlIn1 = -1, _rlIn2 = -1, _rrIn1 = -1, _rrIn2 = -1;
+    int _enRL = -1, _enRR = -1;
     DriverMode _driverMode = DRIVER_CLASSIC_PWM;
     bool _begun = false;
 
@@ -367,6 +383,16 @@ class MotorDrive {
     unsigned long _targetStartMs[2] = {0, 0};
     unsigned long _cmdMs = 0, _cmdTimeoutMs = 0;
 
+    // Positional PID
+    bool _posPidActive = false;
+    long _posTarget[2] = {0, 0};
+    long _posPrevMeas[2] = {0, 0};
+    float _posInteg[2] = {0.0f, 0.0f};
+    unsigned long _posLastMs = 0;
+    float _posKp = 0.35f, _posKi = 0.02f, _posKd = 0.08f;
+    long _posTolTicks = 3;
+    int _posMaxSpeed = 70;
+
     // Distance moves
     bool _distActive = false, _moveFailed = false, _distUsesYaw = false;
     float _distGoalCm = 0, _distYaw = 0;
@@ -386,6 +412,7 @@ class MotorDrive {
     void checkYawSource();
     void serviceOdometry();
     void serviceVelocity(unsigned long nowMs);
+    void servicePositionPID(unsigned long nowMs);
     void driveVelocity(float dt);
     unsigned long tickTime(uint8_t i) const;
     void serviceDistance(unsigned long nowMs);
