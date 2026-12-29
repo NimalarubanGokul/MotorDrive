@@ -24,13 +24,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -f library.properties
-          test -f keywords.txt
-          test -f LICENSE
-          test -f README.md
-          grep -qE '^name=MotorDrive$' library.properties
-          grep -qE '^version=' library.properties
-          grep -qE '^architectures=' library.properties
+          for f in library.properties keywords.txt LICENSE README.md; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing required file: $f"
+              exit 1
+            fi
+          done
+
+          props="$(tr -d '\r' < library.properties)"
+          grep -qE '^name=MotorDrive$' <<<"$props" || { echo "::error::library.properties missing name=MotorDrive"; exit 1; }
+          grep -qE '^version=[0-9]+\.[0-9]+\.[0-9]+' <<<"$props" || { echo "::error::library.properties missing valid version="; exit 1; }
+          grep -qE '^architectures=.+' <<<"$props" || { echo "::error::library.properties missing architectures="; exit 1; }
           echo "Metadata checks passed."
 
   compile-examples:
