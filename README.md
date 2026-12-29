@@ -95,7 +95,7 @@ Mount it flat, chip facing up (or call `setGyroInverted(true)`). Call `Wire.begi
 | `driveTank(l, r)` | -100 to 100 per side |
 | `setPWM(l, r)` | Raw PWM; ignores trim and min duty, still ramped |
 | `stop(brake)` | Immediate. Brakes on MX1508 and on ENA/ENB wiring |
-| `setTrim(l, r)` | Max PWM per side, 0-255 (default 200, 175) |
+| `setTrim(l, r)` | Max PWM per side, 0-255 (default 255, 255) |
 | `setMinDuty(pwm)` | Maps 1-100 % onto min..max |
 | `setRampRate(pctPerSec)` | Needs `update()`. Gyro turns are not ramped |
 | `setPwmRange(max)` | For 10/12-bit PWM; also call your core's `analogWriteResolution()` |
