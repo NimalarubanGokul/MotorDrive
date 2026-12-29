@@ -111,7 +111,8 @@ void MotorDrive::setTrackWidth(float cm) { _trackCm = cm > 0 ? cm : 0; }
 
 void MotorDrive::resetEncoders() {
   noInterrupts();
-  ticks[0] = ticks[1] = 0;
+  ticks[0] = 0;
+  ticks[1] = 0;
   interrupts();
   _odomTicks[0] = _odomTicks[1] = 0;
   _speedTicks[0] = _speedTicks[1] = 0;
@@ -332,7 +333,8 @@ bool MotorDrive::moveDistance(float cm, int speed) {
   _distTickMs[0] = _distTickMs[1] = millis();
   _distUsesYaw = headingAvailable();
   _distYaw = _yawDeg;
-  direction[0] = direction[1] = _distSign;
+  direction[0] = _distSign;
+  direction[1] = _distSign;
   serviceDistance(millis());
   return true;
 }
