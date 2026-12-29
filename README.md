@@ -5,15 +5,6 @@
 Arduino library for dual DC motor drivers (**L298N**, **L293D**, **TB6612FNG**, **MX1508 / TC1508A**)
 with optional **NewPing** ultrasonic sensing and **MPU-6050 / 6500 / 9250** gyro control.
 
-## Why MotorDrive vs. Other DC Motor Libraries
-
-| Dimension | `AlashMotorControlLite` | `PWMMotorControl` | `MotorDrive` (v2.3.0) |
-| :--- | :--- | :--- | :--- |
-| **Core Focus** | Broad driver mode coverage & multilingual examples | Encoder distance driving & ASCII/IMU serial output | Modular C++ (`Core`, `Motion`, `IMU`, `ISR`), deadzone calibration, CSV/diagram telemetry |
-| **CI & Verification** | GitHub Actions build checks | Arduino Registry & multi-board support | Multi-architecture CI matrix (AVR, ESP32, UNO R4) & Wokwi hardware simulations |
-| **Best Fit** | Projects needing simple `-100..100` speed wrappers | Distance-based driving & bench slip diagnostics | Robotics projects needing ISR/IMU fusion, PID speed control, and simulated test rigs | 
-
-Comparison reflects default library architectures as of v2.3.0; all three libraries can be extended for custom hardware.
 ## Quick start
 
 ```cpp
@@ -33,13 +24,18 @@ void loop() {
 }
 ```
 
-## Calibration & Diagnostics (v2.3.0)
+## Calibration, diagnostics & positional PID
 
 ```cpp
-MotorDrive::DeadzoneResult dz = drive.calibrateDeadzone(40, 160, 120);
-drive.setMotorTrim(255, 250);
-drive.setMinPwm(dz.valid ? dz.leftMinPwm : 70);
-drive.printDiagnostics(Serial, MotorDrive::DiagnosticsFormat::CSV);
+robot.begin();
+MotorDrive::DeadzoneResult dz = robot.calibrateDeadzone(40, 160, 120);
+robot.setMotorTrim(255, 255);
+robot.setPositionPID(0.35f, 0.02f, 0.08f, 3);
+robot.moveToTicks(400, 400, 70);
+
+// In loop():
+robot.update();
+robot.printDiagnostics(Serial, MotorDrive::DiagnosticsFormat::CSV);
 ```
 
 ## Wokwi simulations
@@ -95,6 +91,10 @@ void setup() {
 With the jumpers left on, wire it as 4-pin (IN pins on PWM) and skip `setEnablePins()`.
 **L293D** and **TB6612FNG** work the same way (TB6612: PWMA/PWMB are the enables; tie STBY to VCC).
 
+### 4WD (mirrored front/rear axles)
+
+Use the 8-pin constructor `MotorDrive(flIn1, flIn2, frIn1, frIn2, rlIn1, rlIn2, rrIn1, rrIn2, mode)` and optional `setRearEnablePins(enRL, enRR)` to mirror left/right outputs to rear motors. A single `MotorDrive` instance supports up to 4 wheels (2WD or mirrored 4WD); for 6+ wheels or independent per-wheel control, pair extra `MotorDrive` instances or extend the class.
+
 ### MPU-6050 / MPU-6500
 
 | IMU | Uno |
@@ -117,7 +117,9 @@ Mount it flat, chip facing up (or call `setGyroInverted(true)`). Call `Wire.begi
 | `setTrim(l, r)` / `setMotorTrim(l, r)` | Max PWM per side, 0-255 (default 255, 255) |
 | `setMinDuty(pwm)` / `setMinPwm(pwm)` | Maps 1-100 % onto min..max |
 | `calibrateDeadzone(start, max, stepMs)` | Finds breakout PWM using encoders or gyro yaw |
-| `printDiagnostics(stream, fmt)` | Streams `CSV` or `DIAGRAM` telemetry with slip flag |
+| `printDiagnostics(stream, fmt)` | Streams `CSV` or `DIAGRAM` telemetry |
+| `setPositionPID(kp, ki, kd, tol)` | Configures closed-loop tick positioning |
+| `moveToTicks(l, r, maxSpeed)` | Non-blocking tick-target PID move |
 | `setRampRate(pctPerSec)` | Needs `update()`. Gyro turns are not ramped |
 | `setPwmRange(max)` | For 10/12-bit PWM; also call your core's `analogWriteResolution()` |
 | `driveStraight(speed)` | Holds the heading at the first call; negative = backward |
@@ -128,6 +130,17 @@ Mount it flat, chip facing up (or call `setGyroInverted(true)`). Call `Wire.begi
 | `setGyroDeadband(dps)` | Default 0.35 |
 | `distance(n)` | Blocking median of up to 9 |
 | `startDistance(n)`, `distanceReady()`, `lastDistance()` | Non-blocking; each ping still waits for its echo |
+
+## Capability comparison (informational)
+
+Notes below reflect repository inspection and local CI configuration rather than a live third-party benchmark.
+
+| Capability | `MotorDrive` | `AlashMotorControlLite` | `PWMMotorControl` |
+|---|---|---|---|
+| Driver support | Classic PWM, MX1508, 4WD mirror | Multi-mode PWM control | PWM motor control |
+| CI build matrix | AVR, ESP32, Renesas UNO R4 | Workflow included | Varies by release |
+| Calibration & diagnostics | Deadzone scan, CSV/diagram stream | Example-focused | Telemetry/IMU focus |
+| Browser simulation | `extras/wokwi/` rigs | Not verified here | Not verified here |
 
 ## Compass (MPU-9250 / 9255)
 
