@@ -16,12 +16,8 @@ void setup() {
   Serial.print(F(" R="));
   Serial.print(dz.rightMinPwm);
   Serial.print(F(" valid="));
-  Serial.println(dz.valid ? F("yes") : F("no"));
+  Serial.println(dz.valid ? 1 : 0);
 
-  if (dz.valid) {
-    uint8_t minPwm = (dz.leftMinPwm < dz.rightMinPwm) ? dz.leftMinPwm : dz.rightMinPwm;
-    robot.setMinPwm(minPwm);
-  }
   robot.setMotorTrim(255, 255);
   robot.forward(50);
 }
