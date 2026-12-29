@@ -1,4 +1,4 @@
-
+// The .cpp never calls NewPing directly (see MotorDrive.h).
 #ifndef MOTORDRIVE_NO_NEWPING
   #define MOTORDRIVE_NO_NEWPING
 #endif
@@ -46,7 +46,7 @@ MotorDrive::~MotorDrive() {
   _sonar = nullptr;
 }
 
-
+// ---------------- Setup ----------------
 
 void MotorDrive::begin() {
   pinMode(_in1, OUTPUT);
@@ -90,6 +90,8 @@ void MotorDrive::setPwmRange(uint16_t maxValue) {
   _pwmRange = maxValue ? maxValue : 255;
   stop(false);
 }
+
+// ---------------- Output ----------------
 
 long MotorDrive::scalePwm(uint8_t pwm) const {
   return ((long)pwm * (long)_pwmRange) / 255L;
@@ -142,6 +144,8 @@ void MotorDrive::writeChannel(int pinA, int pinB, int en, long signedDuty) {
 }
 
 void MotorDrive::writeOutputs() {
+  if (_curL != 0) MotorDriveISR::direction[0] = _curL > 0 ? 1 : -1;
+  if (_curR != 0) MotorDriveISR::direction[1] = _curR > 0 ? 1 : -1;
   writeChannel(_in1, _in2, _enA, (long)_curL);
   writeChannel(_in3, _in4, _enB, (long)_curR);
 }
@@ -187,12 +191,15 @@ void MotorDrive::serviceRamp(unsigned long nowMs) {
   writeOutputs();
 }
 
+// ---------------- Motion ----------------
 
 void MotorDrive::cancelModes() {
   _turnState = TURN_IDLE;
   _straight = false;
   _headingMode = HEADING_IDLE;
   _magCal = false;
+  _velocityActive = false;
+  _distActive = false;
 }
 
 void MotorDrive::driveTank(int leftPct, int rightPct) {
@@ -230,7 +237,7 @@ void MotorDrive::stop(bool brake) {
 
 bool MotorDrive::driveStraight(int speed) {
   speed = clampPct(speed);
-  if (!_hasGyro || imu.isSleeping() || _calibrating || speed == 0) {
+  if (!headingAvailable() || speed == 0) {
     driveTank(speed, speed);
     return false;
   }
@@ -266,6 +273,7 @@ void MotorDrive::setGyroInverted(bool inverted) {
   _headingValid = false;
 }
 
+// ---------------- Sonar ----------------
 
 int MotorDrive::median(int* buf, int count) {
   for (int i = 0; i < count - 1; i++) {
@@ -283,6 +291,16 @@ int MotorDrive::median(int* buf, int count) {
 int MotorDrive::distance(int samples) {
   if (!_hasSensor) return 999;
   int count = constrain(samples, 1, (int)MAX_SAMPLES);
+
+  if (_echoMode) {  // same result, but motion keeps updating while we wait
+    _pingActive = false;
+    startDistance(count);
+    while (_pingActive) {
+      update();
+      yield();
+    }
+    return _lastDistance;
+  }
 
   int buf[MAX_SAMPLES];
   for (int i = 0; i < count; i++) {
@@ -311,11 +329,19 @@ bool MotorDrive::startDistance(int samples) {
 }
 
 void MotorDrive::servicePing() {
+  if (_echoMode) {
+    serviceEcho();
+    return;
+  }
   if (!_pingActive || millis() - _lastPingMs < PING_INTERVAL_MS) return;
 
   int cm = _ping(_sonar);
   _lastPingMs = millis();
-  _pingBuf[_pingCount++] = (cm == 0) ? 999 : cm;
+  storePing((cm == 0) ? 999 : cm);
+}
+
+void MotorDrive::storePing(int cm) {
+  _pingBuf[_pingCount++] = cm;
 
   if (_pingCount >= _pingTarget) {
     _lastDistance = median(_pingBuf, _pingCount);
@@ -355,7 +381,7 @@ void MotorDrive::smartNavigate(int speed, int minDistance) {
 
     case NAV_BACKING_UP:
       if (now - _movementTimer >= 500) {
-        _navGyroTurn = _hasGyro && !_calibrating;
+        _navGyroTurn = headingAvailable();
         if (_navGyroTurn) turnAngle(-90.0f, speed);
         else              left(speed);
         _movementTimer = now;
@@ -380,7 +406,7 @@ void MotorDrive::finishGyroBegin() {
   _hasGyro = true;
   _hasCompass = false;
   _headingValid = false;
-  _yawDeg = 0.0f;
+  _yawDeg = _odomYaw = 0.0f;
   _lastGyroMs = millis();
 }
 
@@ -429,7 +455,7 @@ void MotorDrive::turnAngle(float targetDeg, int speed, unsigned long fallbackMs)
   _turnStartMs = millis();
   _lastGyroMs = _turnStartMs;
 
-  if (!_hasGyro || imu.isSleeping() || _calibrating || fabsf(targetDeg) < 0.5f) {
+  if (!headingAvailable() || fabsf(targetDeg) < 0.5f) {
     _turnState = TURN_IDLE;
     return;
   }
@@ -461,11 +487,13 @@ void MotorDrive::updateGyroIntegration(unsigned long nowMs) {
     if (++_calibCount >= _calibTargetSamples) {
       _gyroZOffsetDps = ((float)_calibSumRaw / _calibCount) / imu.gyroLsbPerDps();
       _calibrating = false;
-      _yawDeg = 0.0f;
+      if (!_extActive) _yawDeg = _odomYaw = 0.0f;
       _lastGyroMs = nowMs;
     }
     return;
   }
+
+  if (_extActive) return;  // setExternalYaw() supplies rotation
 
   unsigned long dtMs = nowMs - _lastGyroMs;
   if (dtMs == 0) return;
@@ -476,10 +504,7 @@ void MotorDrive::updateGyroIntegration(unsigned long nowMs) {
   if (fabsf(dps) < _deadbandDps) dps = 0.0f;
   if (_gyroInverted) dps = -dps;
 
-  float deltaDeg = dps * ((float)dtMs / 1000.0f);
-  _yawDeg += deltaDeg;
-  _heading = wrap360(_heading - deltaDeg);  // yaw is CCW, compass is CW
-  if (_turnState == TURN_IN_PROGRESS) _turnAccumDeg += deltaDeg;
+  applyYawDelta(dps * ((float)dtMs / 1000.0f));
 }
 
 void MotorDrive::updateTurnState(unsigned long nowMs) {
@@ -501,10 +526,14 @@ void MotorDrive::updateTurnState(unsigned long nowMs) {
 void MotorDrive::update() {
   unsigned long nowMs = millis();
   updateGyroIntegration(nowMs);
+  checkYawSource();
   updateTurnState(nowMs);
   serviceCompass(nowMs);
   serviceHeading(nowMs);
   serviceStraight();
+  serviceOdometry();
+  serviceVelocity(millis());
+  serviceDistance(millis());
   serviceRamp(millis());  // fresh time: the steps above can restart the ramp clock
   servicePing();
 }
