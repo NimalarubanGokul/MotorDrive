@@ -74,6 +74,18 @@ struct CompassCalibration { float offsetX, offsetY, scaleX, scaleY; };
 
 class MotorDrive {
   public:
+    enum class DiagnosticsFormat : uint8_t {
+      CSV,
+      DIAGRAM
+    };
+
+    struct DeadzoneResult {
+      uint8_t leftMinPwm;
+      uint8_t rightMinPwm;
+      bool usedEncoders;
+      bool valid;
+    };
+
     MotorDriveIMU imu;  // raw data, FIFO, interrupts, temperature, sleep
 
     MotorDrive(int in1, int in2, int in3, int in4,
@@ -104,6 +116,15 @@ class MotorDrive {
     void setMinDuty(uint8_t minPwm);       // 0 = off
     void setRampRate(uint16_t pctPerSec);  // 0 = off; needs update() in loop()
     void setPwmRange(uint16_t maxValue);   // default 255; match analogWriteResolution()
+
+    // Phase 2: Calibration & Diagnostics API
+    void setMinPwm(uint8_t minPwm);
+    void setMotorTrim(uint8_t leftMax, uint8_t rightMax);
+    DeadzoneResult calibrateDeadzone(uint8_t startPwm = 40,
+                                     uint8_t maxPwm = 160,
+                                     uint16_t stepMs = 120);
+    void printDiagnostics(Stream &out,
+                          DiagnosticsFormat fmt = DiagnosticsFormat::CSV) const;
 
     // Motion, in percent
     void forward(int p);
