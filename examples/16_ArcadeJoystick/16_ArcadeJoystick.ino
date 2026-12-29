@@ -1,10 +1,24 @@
-// Analog joystick: throttle on A1, steering on A0.
+// Analog joystick: throttle on A1 (or 35 on ESP32), steering on A0 (or 34 on ESP32).
 #include <MotorDrive.h>
 
-MotorDrive robot(5, 6, 9, 10, DRIVER_MX1508);
+#if defined(ESP32)
+  #ifndef A0
+    #define A0 34
+  #endif
+  #ifndef A1
+    #define A1 35
+  #endif
+  static const int ADC_MAX = 4095;
+  MotorDrive robot(25, 26, 27, 14, DRIVER_MX1508);
+#else
+  static const int ADC_MAX = 1023;
+  MotorDrive robot(5, 6, 9, 10, DRIVER_MX1508);
+#endif
 
 int stick(int pin) {
-  int v = map(analogRead(pin), 0, 1023, -100, 100);
+  int raw = analogRead(pin);
+  int v = map(raw, 0, ADC_MAX, -100, 100);
+  v = constrain(v, -100, 100);
   return abs(v) < 8 ? 0 : v;  // centre deadband
 }
 
