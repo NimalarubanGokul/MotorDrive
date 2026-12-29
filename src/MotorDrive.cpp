@@ -91,6 +91,135 @@ void MotorDrive::setPwmRange(uint16_t maxValue) {
   stop(false);
 }
 
+// ---------------- Phase 2: Calibration & Diagnostics ----------------
+
+void MotorDrive::setMinPwm(uint8_t minPwm) {
+  setMinDuty(minPwm);
+}
+
+void MotorDrive::setMotorTrim(uint8_t leftMax, uint8_t rightMax) {
+  setTrim(leftMax, rightMax);
+}
+
+MotorDrive::DeadzoneResult MotorDrive::calibrateDeadzone(uint8_t startPwm,
+                                                       uint8_t maxPwm,
+                                                       uint16_t stepMs) {
+  DeadzoneResult res{0, 0, _hasEncoders, false};
+  if (maxPwm < startPwm) {
+    uint8_t tmp = startPwm;
+    startPwm = maxPwm;
+    maxPwm = tmp;
+  }
+
+  stop(true);
+  uint8_t savedMin = _minDuty;
+  uint16_t savedRamp = _rampRate;
+  _minDuty = 0;
+  _rampRate = 0;
+
+  // Channel 0 (Left)
+  long startL = leftTicks();
+  float startYaw = _yawDeg;
+  for (uint16_t pwm = startPwm; pwm <= maxPwm; pwm += 2) {
+    setPWM((long)pwm, 0);
+    unsigned long t0 = millis();
+    while (millis() - t0 < stepMs) {
+      update();
+      yield();
+    }
+    bool moved = _hasEncoders
+                     ? (labs(leftTicks() - startL) >= 3)
+                     : (_hasGyro && fabsf(_yawDeg - startYaw) >= 2.0f);
+    if (moved) {
+      res.leftMinPwm = (uint8_t)pwm;
+      break;
+    }
+  }
+  stop(true);
+  delay(150);
+
+  // Channel 1 (Right)
+  long startR = rightTicks();
+  startYaw = _yawDeg;
+  for (uint16_t pwm = startPwm; pwm <= maxPwm; pwm += 2) {
+    setPWM(0, (long)pwm);
+    unsigned long t0 = millis();
+    while (millis() - t0 < stepMs) {
+      update();
+      yield();
+    }
+    bool moved = _hasEncoders
+                     ? (labs(rightTicks() - startR) >= 3)
+                     : (_hasGyro && fabsf(_yawDeg - startYaw) >= 2.0f);
+    if (moved) {
+      res.rightMinPwm = (uint8_t)pwm;
+      break;
+    }
+  }
+  stop(true);
+
+  _rampRate = savedRamp;
+  uint8_t detectedMin = 0;
+  if (res.leftMinPwm > 0 && res.rightMinPwm > 0) {
+    detectedMin = (res.leftMinPwm < res.rightMinPwm) ? res.leftMinPwm : res.rightMinPwm;
+    res.valid = true;
+  } else if (res.leftMinPwm > 0) {
+    detectedMin = res.leftMinPwm;
+    res.valid = true;
+  } else if (res.rightMinPwm > 0) {
+    detectedMin = res.rightMinPwm;
+    res.valid = true;
+  }
+
+  _minDuty = (detectedMin > 0) ? detectedMin : savedMin;
+  return res;
+}
+
+void MotorDrive::printDiagnostics(Stream &out, DiagnosticsFormat fmt) const {
+  float spdL = leftSpeed();
+  float spdR = rightSpeed();
+  bool commanded = (_tgtL != 0 || _tgtR != 0);
+  bool slip = commanded && _hasEncoders && (fabsf(spdL) < 0.5f && fabsf(spdR) < 0.5f);
+
+  if (fmt == DiagnosticsFormat::CSV) {
+    out.print(millis());
+    out.print(',');
+    out.print(_curL, 1);
+    out.print(',');
+    out.print(_curR, 1);
+    out.print(',');
+    out.print(_tgtL);
+    out.print(',');
+    out.print(_tgtR);
+    out.print(',');
+    out.print(spdL, 2);
+    out.print(',');
+    out.print(spdR, 2);
+    out.print(',');
+    out.print(_yawDeg, 2);
+    out.print(',');
+    out.println(slip ? 1 : 0);
+    return;
+  }
+
+  out.print(F("MD | L:"));
+  out.print((long)_curL);
+  out.print(F("->"));
+  out.print(_tgtL);
+  out.print(F(" ("));
+  out.print(spdL, 1);
+  out.print(F("cm/s) | R:"));
+  out.print((long)_curR);
+  out.print(F("->"));
+  out.print(_tgtR);
+  out.print(F(" ("));
+  out.print(spdR, 1);
+  out.print(F("cm/s) | yaw:"));
+  out.print(_yawDeg, 1);
+  out.print(F(" | slip:"));
+  out.println(slip ? F("YES") : F("NO"));
+}
+
 // ---------------- Output ----------------
 
 long MotorDrive::scalePwm(uint8_t pwm) const {
