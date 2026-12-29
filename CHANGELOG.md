@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.4.0
+## 2.3.1
 - Added mirrored 4WD constructor and `setRearEnablePins()` / `is4WD()` support.
 - Added non-blocking tick-based positional PID (`setPositionPID()`, `moveToTicks()`, `isMovingToPosition()`, `cancelPositionMove()`).
 - Updated `library.properties` to `2.4.0` and expanded `keywords.txt` and `README.md`.
