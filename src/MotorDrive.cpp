@@ -1,393 +1,723 @@
-#ifndef MOTORDRIVE_H
-#define MOTORDRIVE_H
-
-#include <Arduino.h>
-#include <Wire.h>
-#include "MotorDriveIMU.h"
-#include "MotorDriveISR.h"
-
-// Non-blocking echo on a pin without an external interrupt (AVR only). Define before
-// the include, in one file only. Conflicts with SoftwareSerial.
-#if defined(MOTORDRIVE_USE_PCINT) && defined(ARDUINO_ARCH_AVR)
-  #include <avr/interrupt.h>
-  #ifdef PCINT0_vect
-    ISR(PCINT0_vect) { MotorDriveISR::echoChange(); }
-  #endif
-  #ifdef PCINT1_vect
-    ISR(PCINT1_vect) { MotorDriveISR::echoChange(); }
-  #endif
-  #ifdef PCINT2_vect
-    ISR(PCINT2_vect) { MotorDriveISR::echoChange(); }
-  #endif
-  #define MOTORDRIVE_PCINT_ENABLED true
-#else
-  #define MOTORDRIVE_PCINT_ENABLED false
+// The .cpp never calls NewPing directly (see MotorDrive.h).
+#ifndef MOTORDRIVE_NO_NEWPING
+  #define MOTORDRIVE_NO_NEWPING
 #endif
+#include "MotorDrive.h"
 
-// NewPing is only used by code in this header, so these switches work when
-// defined in the sketch before #include <MotorDrive.h>.
-#if !defined(MOTORDRIVE_NO_NEWPING)
-  #if defined(ARDUINO_ARCH_AVR) || defined(MOTORDRIVE_USE_NEWPING)
-    #include <NewPing.h>
-    #define MOTORDRIVE_HAS_NEWPING 1
-  #else
-    #define MOTORDRIVE_HAS_NEWPING 0
-  #endif
-#else
-  #define MOTORDRIVE_HAS_NEWPING 0
-#endif
+namespace {
+  constexpr unsigned long PING_INTERVAL_MS = 30;  // lets old echoes die out
+  constexpr unsigned long MAX_RAMP_STEP_MS = 100; // no big jump after a long stall
 
-#if MOTORDRIVE_HAS_NEWPING
-namespace MotorDriveDetail {
-  inline int ping(void* s)  { return (int)static_cast<NewPing*>(s)->ping_cm(); }
-  inline void destroy(void* s) { delete static_cast<NewPing*>(s); }
+  float wrap180(float a) {
+    while (a > 180.0f) a -= 360.0f;
+    while (a < -180.0f) a += 360.0f;
+    return a;
+  }
+
+  float wrap360(float a) {
+    while (a >= 360.0f) a -= 360.0f;
+    while (a < 0.0f) a += 360.0f;
+    return a;
+  }
+
+  int clampPct(int p) {
+    if (p > 100) return 100;
+    if (p < -100) return -100;
+    return p;
+  }
+
+  float approach(float current, long target, float step, long floorDuty) {
+    float t = (float)target;
+    float next = current;
+    if (current < t)      next = (current + step > t) ? t : current + step;
+    else if (current > t) next = (current - step < t) ? t : current - step;
+    // Skip the stall region when speeding up
+    if (target > 0 && next >= 0 && next < floorDuty) next = (float)floorDuty;
+    if (target < 0 && next <= 0 && next > -floorDuty) next = (float)-floorDuty;
+    return next;
+  }
 }
+
+MotorDrive::MotorDrive(int in1, int in2, int in3, int in4, DriverMode mode)
+  : _in1(in1), _in2(in2), _in3(in3), _in4(in4), _driverMode(mode) {}
+
+MotorDrive::~MotorDrive() {
+  if (_sonar && _freeSonar) _freeSonar(_sonar);
+  _sonar = nullptr;
+}
+
+// ---------------- Setup ----------------
+
+void MotorDrive::begin() {
+  pinMode(_in1, OUTPUT);
+  pinMode(_in2, OUTPUT);
+  pinMode(_in3, OUTPUT);
+  pinMode(_in4, OUTPUT);
+  if (_enA >= 0) pinMode(_enA, OUTPUT);
+  if (_enB >= 0) pinMode(_enB, OUTPUT);
+  _begun = true;
+  stop(false);
+}
+
+void MotorDrive::setEnablePins(int enA, int enB) {
+  _enA = enA;
+  _enB = enB;
+  if (_begun) begin();
+}
+
+void MotorDrive::setDriverMode(DriverMode mode) {
+  _driverMode = mode;
+  stop(false);
+}
+
+void MotorDrive::setTrim(uint8_t leftMax, uint8_t rightMax) {
+  _leftMax  = leftMax;
+  _rightMax = rightMax;
+}
+
+void MotorDrive::setMinDuty(uint8_t minPwm) { _minDuty = minPwm; }
+
+void MotorDrive::setRampRate(uint16_t pctPerSec) {
+  _rampRate = pctPerSec;
+  if (_rampRate == 0 && (_curL != _tgtL || _curR != _tgtR)) {
+    _curL = _tgtL;
+    _curR = _tgtR;
+    writeOutputs();
+  }
+}
+
+void MotorDrive::setPwmRange(uint16_t maxValue) {
+  _pwmRange = maxValue ? maxValue : 255;
+  stop(false);
+}
+
+// ---------------- Output ----------------
+
+long MotorDrive::scalePwm(uint8_t pwm) const {
+  return ((long)pwm * (long)_pwmRange) / 255L;
+}
+
+long MotorDrive::pctToDuty(int pct, uint8_t maxPwm) const {
+  int mag = abs(clampPct(pct));
+  if (mag == 0) return 0;
+
+  long maxD = scalePwm(maxPwm);
+  long minD = scalePwm(_minDuty);
+  if (minD > maxD) minD = maxD;
+
+  long duty = (minD == 0)
+                ? (mag * maxD) / 100L                          // same as 2.0.x
+                : minD + ((long)(mag - 1) * (maxD - minD)) / 99L; // 1..100 -> min..max
+  return (pct < 0) ? -duty : duty;
+}
+
+void MotorDrive::writeLevel(int pin, bool high) {
+#if defined(ARDUINO_ARCH_ESP32)
+  // A pin used by analogWrite() stays on the PWM peripheral, so set levels the same way
+  if (_enA < 0) {
+    analogWrite(pin, high ? _pwmRange : 0);
+    return;
+  }
 #endif
+  digitalWrite(pin, high ? HIGH : LOW);
+}
 
-enum NavState {
-  NAV_FORWARD,
-  NAV_BACKING_UP,
-  NAV_TURNING_LEFT
-};
+void MotorDrive::writeChannel(int pinA, int pinB, int en, long signedDuty) {
+  long duty = labs(signedDuty);
+  int active = (signedDuty >= 0) ? pinA : pinB;
+  int idle   = (signedDuty >= 0) ? pinB : pinA;
 
-enum TurnState {
-  TURN_IDLE,
-  TURN_CALIBRATING,
-  TURN_IN_PROGRESS
-};
+  if (en >= 0) {
+    writeLevel(active, duty > 0);
+    writeLevel(idle, false);
+    analogWrite(en, (int)duty);
+    return;
+  }
 
-enum DriverMode {
-  DRIVER_CLASSIC_PWM, // L298N / L293D / TB6612 style
-  DRIVER_MX1508       // MX1508 dual H-bridge (brake/coast)
-};
+  if (duty == 0) {
+    writeLevel(pinA, false);
+    writeLevel(pinB, false);
+    return;
+  }
+  writeLevel(idle, false);
+  analogWrite(active, (int)duty);
+}
 
-enum Direction {  // compass headings in degrees
-  DIR_NORTH = 0,   DIR_NORTHEAST = 45,  DIR_EAST = 90,  DIR_SOUTHEAST = 135,
-  DIR_SOUTH = 180, DIR_SOUTHWEST = 225, DIR_WEST = 270, DIR_NORTHWEST = 315
-};
+void MotorDrive::writeOutputs() {
+  if (_curL != 0) MotorDriveISR::direction[0] = _curL > 0 ? 1 : -1;
+  if (_curR != 0) MotorDriveISR::direction[1] = _curR > 0 ? 1 : -1;
+  writeChannel(_in1, _in2, _enA, (long)_curL);
+  writeChannel(_in3, _in4, _enB, (long)_curR);
+}
 
-enum HeadingMode { HEADING_IDLE, HEADING_ALIGN, HEADING_MOVE };
+void MotorDrive::command(long l, long r, long floorL, long floorR, bool ramped) {
+  // Restart the ramp clock only if the previous ramp had finished
+  if (_curL == _tgtL && _curR == _tgtR) _lastRampMs = millis();
 
-struct Pose { float x, y, theta; };  // cm, cm, degrees (CCW)
+  _tgtL = l;
+  _tgtR = r;
+  _floorL = floorL;
+  _floorR = floorR;
 
-struct CompassCalibration { float offsetX, offsetY, scaleX, scaleY; };
+  if (!ramped || _rampRate == 0) {
+    _curL = l;
+    _curR = r;
+    writeOutputs();
+  } else {
+    serviceRamp(millis());
+  }
+}
 
-class MotorDrive {
-  public:
-    MotorDriveIMU imu;  // raw data, FIFO, interrupts, temperature, sleep
+void MotorDrive::commandPct(int leftPct, int rightPct, bool ramped) {
+  long minD = scalePwm(_minDuty);
+  long l = pctToDuty(leftPct, _leftMax);
+  long r = pctToDuty(rightPct, _rightMax);
+  long fl = min(minD, labs(l));
+  long fr = min(minD, labs(r));
+  command(l, r, fl, fr, ramped);
+}
 
-    MotorDrive(int in1, int in2, int in3, int in4,
-               DriverMode mode = DRIVER_CLASSIC_PWM);
+void MotorDrive::serviceRamp(unsigned long nowMs) {
+  if (_rampRate == 0 || (_curL == _tgtL && _curR == _tgtR)) return;
 
-#if MOTORDRIVE_HAS_NEWPING
-    MotorDrive(int in1, int in2, int in3, int in4,
-               int trig, int echo, int maxDist = 200,
-               DriverMode mode = DRIVER_CLASSIC_PWM)
-      : MotorDrive(in1, in2, in3, in4, mode) {
-      _sonar = new NewPing(trig, echo, maxDist);
-      _ping = MotorDriveDetail::ping;
-      _freeSonar = MotorDriveDetail::destroy;
-      _hasSensor = (_sonar != nullptr);
+  unsigned long dt = nowMs - _lastRampMs;
+  if (dt == 0) return;
+  _lastRampMs = nowMs;
+  if (dt > MAX_RAMP_STEP_MS) dt = MAX_RAMP_STEP_MS;
+
+  float step = (float)_rampRate * (float)_pwmRange * (float)dt / 100000.0f;
+  _curL = approach(_curL, _tgtL, step, _floorL);
+  _curR = approach(_curR, _tgtR, step, _floorR);
+  writeOutputs();
+}
+
+// ---------------- Motion ----------------
+
+void MotorDrive::cancelModes() {
+  _turnState = TURN_IDLE;
+  _straight = false;
+  _headingMode = HEADING_IDLE;
+  _magCal = false;
+  _velocityActive = false;
+  _distActive = false;
+}
+
+void MotorDrive::driveTank(int leftPct, int rightPct) {
+  cancelModes();
+  commandPct(leftPct, rightPct, true);
+}
+
+void MotorDrive::forward(int p)  { driveTank(p, p); }
+void MotorDrive::backward(int p) { driveTank(-p, -p); }
+void MotorDrive::left(int p)     { driveTank(-p, p); }
+void MotorDrive::right(int p)    { driveTank(p, -p); }
+
+void MotorDrive::setPWM(long leftPwm, long rightPwm) {
+  cancelModes();
+  long m = _pwmRange;
+  command(constrain(leftPwm, -m, m), constrain(rightPwm, -m, m), 0, 0, true);
+}
+
+void MotorDrive::stop(bool brake) {
+  cancelModes();
+  _curL = _curR = 0;
+  _tgtL = _tgtR = 0;
+
+  bool hasEn = (_enA >= 0);
+  // 4-pin classic drivers coast, as in 2.0.x
+  bool doBrake = brake && (hasEn || _driverMode == DRIVER_MX1508);
+
+  writeLevel(_in1, doBrake);
+  writeLevel(_in2, doBrake);
+  writeLevel(_in3, doBrake);
+  writeLevel(_in4, doBrake);
+  if (_enA >= 0) analogWrite(_enA, doBrake ? _pwmRange : 0);
+  if (_enB >= 0) analogWrite(_enB, doBrake ? _pwmRange : 0);
+}
+
+bool MotorDrive::driveStraight(int speed) {
+  speed = clampPct(speed);
+  if (!headingAvailable() || speed == 0) {
+    driveTank(speed, speed);
+    return false;
+  }
+  if (!_straight) {  // latch the heading once, so calling this every loop is fine
+    cancelModes();
+    _straightHeading = _yawDeg;
+    _straight = true;
+  }
+  _straightSpeed = speed;
+  serviceStraight();
+  return true;
+}
+
+void MotorDrive::serviceStraight() {
+  if (!_straight) return;
+
+  // Positive error = drifted left, so speed up the left wheel
+  float corr = _headingGain * (_yawDeg - _straightHeading);
+  float limit = min((float)_maxCorrection, (float)abs(_straightSpeed));
+  corr = constrain(corr, -limit, limit);
+
+  int c = (int)(corr >= 0 ? corr + 0.5f : corr - 0.5f);
+  commandPct(_straightSpeed + c, _straightSpeed - c, true);
+}
+
+void MotorDrive::setHeadingGain(float pctPerDeg, uint8_t maxCorrectionPct) {
+  _headingGain = pctPerDeg;
+  _maxCorrection = maxCorrectionPct;
+}
+
+void MotorDrive::setGyroInverted(bool inverted) {
+  _gyroInverted = inverted;
+  _headingValid = false;
+}
+
+// ---------------- Sonar ----------------
+
+int MotorDrive::median(int* buf, int count) {
+  for (int i = 0; i < count - 1; i++) {
+    for (int j = 0; j < count - i - 1; j++) {
+      if (buf[j] > buf[j + 1]) {
+        int tmp = buf[j];
+        buf[j] = buf[j + 1];
+        buf[j + 1] = tmp;
+      }
     }
-#endif
+  }
+  return buf[count / 2];
+}
 
-    ~MotorDrive();
+int MotorDrive::distance(int samples) {
+  if (!_hasSensor) return 999;
+  int count = constrain(samples, 1, (int)MAX_SAMPLES);
 
-    void begin();
+  if (_echoMode) {  // same result, but motion keeps updating while we wait
+    _pingActive = false;
+    startDistance(count);
+    while (_pingActive) {
+      update();
+      yield();
+    }
+    return _lastDistance;
+  }
 
-    // Drivers with dedicated enable pins (PWM goes to ENA/ENB, IN pins are digital).
-    void setEnablePins(int enA, int enB);
-    void setDriverMode(DriverMode mode);
+  int buf[MAX_SAMPLES];
+  for (int i = 0; i < count; i++) {
+    int cm = _ping(_sonar);
+    buf[i] = (cm == 0) ? 999 : cm;
+    _lastPingMs = millis();
+    if (i + 1 < count) {
+      // Wait between pings while gyro, turn and ramp keep running
+      while (millis() - _lastPingMs < 12) {
+        update();
+        yield();
+      }
+    }
+  }
+  return median(buf, count);
+}
 
-    // Output shaping. All PWM values here use the 0-255 scale.
-    void setTrim(uint8_t leftMax, uint8_t rightMax);
-    void setMinDuty(uint8_t minPwm);       // 0 = off
-    void setRampRate(uint16_t pctPerSec);  // 0 = off; needs update() in loop()
-    void setPwmRange(uint16_t maxValue);   // default 255; match analogWriteResolution()
+bool MotorDrive::startDistance(int samples) {
+  if (!_hasSensor || _pingActive) return false;
+  _pingTarget = (uint8_t)constrain(samples, 1, (int)MAX_SAMPLES);
+  _pingCount = 0;
+  _pingReady = false;
+  _pingActive = true;
+  servicePing();
+  return true;
+}
 
-    // Motion, in percent
-    void forward(int p);
-    void backward(int p);
-    void left(int p);
-    void right(int p);
-    void driveTank(int leftPct, int rightPct);  // -100..100
-    void setPWM(long leftPwm, long rightPwm);   // raw: no trim, no min duty
-    void stop(bool brake = false);              // immediate, never ramped
+void MotorDrive::servicePing() {
+  if (_echoMode) {
+    serviceEcho();
+    return;
+  }
+  if (!_pingActive || millis() - _lastPingMs < PING_INTERVAL_MS) return;
 
-    // Gyro heading hold. Returns false (and drives uncorrected) without a ready gyro.
-    bool driveStraight(int speed);
-    void setHeadingGain(float pctPerDeg, uint8_t maxCorrectionPct = 25);
-    void setGyroInverted(bool inverted);
+  int cm = _ping(_sonar);
+  _lastPingMs = millis();
+  storePing((cm == 0) ? 999 : cm);
+}
 
-    // Sonar. distance() blocks; the other three do not.
-    int distance(int samples = 1);
-    bool startDistance(int samples = 1);
-    bool distanceReady() const;
-    int lastDistance() const;
-    void smartNavigate(int speed, int minDistance);
+void MotorDrive::storePing(int cm) {
+  _pingBuf[_pingCount++] = cm;
 
-    // MPU-6050 / MPU-6500 / MPU-9250 non-blocking gyro turning
-    bool beginGyro(uint8_t mpuAddr = 0x68, TwoWire &wirePort = Wire);
-    void startGyroCalibration(uint16_t samples = 100, uint16_t intervalMs = 5);
-    void turnAngle(float targetDeg, int speed = 55, unsigned long fallbackMs = 2500);
-    void cancelTurn();
-    void update();
+  if (_pingCount >= _pingTarget) {
+    _lastDistance = median(_pingBuf, _pingCount);
+    _pingActive = false;
+    _pingReady = true;
+  }
+}
 
-    bool beginGyroSPI(int csPin, SPIClass &spiPort = SPI, uint32_t dataHz = 8000000UL);
-    void sleep();   // stops the motors and sleeps the IMU
-    void wake();
+bool MotorDrive::distanceReady() const { return _pingReady; }
+int MotorDrive::lastDistance() const { return _lastDistance; }
 
-    // Compass (MPU-9250 / 9255). Call after beginGyro() or beginGyroSPI().
-    bool beginCompass();
-    bool hasCompass() const;
-    void startCompassCalibration(int spinSpeed = 45, unsigned long durationMs = 15000);
-    bool isCompassCalibrating() const;
-    bool isCompassCalibrated() const;
-    CompassCalibration getCompassCalibration() const;
-    void setCompassCalibration(const CompassCalibration &cal);
-    void setDeclination(float deg);       // east positive
-    void setCompassOffset(float deg);     // if the chip's X axis is not the robot's front
-    void setCompassFilter(float weight);  // 0.01 smooth .. 1.0 magnetometer only
-    void setHeadingTolerance(float deg);
-    bool headingReady() const;
-    float getHeading() const;             // 0-359.9, clockwise from north; -1 if unknown
+void MotorDrive::smartNavigate(int speed, int minDistance) {
+  update();
+  if (!_hasSensor) {
+    forward(speed);
+    return;
+  }
 
-    // All non-blocking: keep calling update()
-    bool pointTo(float headingDeg, int speed = 45, unsigned long timeoutMs = 6000);
-    bool moveTo(float headingDeg, int speed = 55, unsigned long durationMs = 0);  // 0 = until stop()
-    void setMoveSpeed(int speed);         // change speed during moveTo()
-    bool isPointing() const;
-    bool isMovingToHeading() const;
-    bool headingFailed() const;           // timed out or compass data lost
+  unsigned long now = millis();
 
-    bool pointNorth(int speed = 45) { return pointTo(DIR_NORTH, speed); }
-    bool pointNorthEast(int speed = 45) { return pointTo(DIR_NORTHEAST, speed); }
-    bool pointEast(int speed = 45) { return pointTo(DIR_EAST, speed); }
-    bool pointSouthEast(int speed = 45) { return pointTo(DIR_SOUTHEAST, speed); }
-    bool pointSouth(int speed = 45) { return pointTo(DIR_SOUTH, speed); }
-    bool pointSouthWest(int speed = 45) { return pointTo(DIR_SOUTHWEST, speed); }
-    bool pointWest(int speed = 45) { return pointTo(DIR_WEST, speed); }
-    bool pointNorthWest(int speed = 45) { return pointTo(DIR_NORTHWEST, speed); }
-
-    bool moveNorth(int speed = 55, unsigned long ms = 0) { return moveTo(DIR_NORTH, speed, ms); }
-    bool moveNorthEast(int speed = 55, unsigned long ms = 0) { return moveTo(DIR_NORTHEAST, speed, ms); }
-    bool moveEast(int speed = 55, unsigned long ms = 0) { return moveTo(DIR_EAST, speed, ms); }
-    bool moveSouthEast(int speed = 55, unsigned long ms = 0) { return moveTo(DIR_SOUTHEAST, speed, ms); }
-    bool moveSouth(int speed = 55, unsigned long ms = 0) { return moveTo(DIR_SOUTH, speed, ms); }
-    bool moveSouthWest(int speed = 55, unsigned long ms = 0) { return moveTo(DIR_SOUTHWEST, speed, ms); }
-    bool moveWest(int speed = 55, unsigned long ms = 0) { return moveTo(DIR_WEST, speed, ms); }
-    bool moveNorthWest(int speed = 55, unsigned long ms = 0) { return moveTo(DIR_NORTHWEST, speed, ms); }
-
-    // Arcade and kinematics
-    void driveArcade(int throttle, int turn);                  // -100..100, +turn = right
-    bool setWheelVelocity(float linearMps, float angularRadps);  // +angular = left (ROS)
-    void setWheelSpeed(float leftCmS, float rightCmS);
-    void setWheelRPM(float leftRpm, float rightRpm);
-    void setMaxWheelSpeed(float cmPerSec);   // measured speed at full power
-    void setVelocityPID(float kp, float ki, float kd = 0);
-    void setCommandTimeout(unsigned long ms);  // stop if velocity commands stop; 0 = off
-    bool speedFault() const;
-
-    // Encoders and odometry. A pins must support attachInterrupt().
-    bool attachEncoders(int leftA, int rightA, int leftB = -1, int rightB = -1);
-    void setEncoderInverted(bool left, bool right);  // quadrature only
-    void setEncoderDebounce(unsigned long us);
-    void setOdometry(float wheelDiameterCm, float ticksPerRev, float trackWidthCm);
-    void setTrackWidth(float cm);
-    void resetEncoders();
-    void resetOdometry();
-    long leftTicks() const;
-    long rightTicks() const;
-    float leftSpeed() const;   // cm/s
-    float rightSpeed() const;
-    float leftRPM() const;
-    float rightRPM() const;
-    Pose getPose() const;
-    float getDistanceCm() const;
-    bool moveDistance(float cm, int speed = 55);  // non-blocking; negative = backward
-    bool isMovingDistance() const;
-    bool moveFailed() const;
-
-    // External yaw (BNO085, ICM-20948, your own filter...). Degrees, CCW positive.
-    void setExternalYaw(float yawDeg);
-    void setExternalYawInverted(bool inverted);  // for clockwise-positive sources
-    void setExternalYawTimeout(unsigned long ms);
-    void useInternalYaw();
-    bool headingAvailable() const;
-
-    // HC-SR04 style sensor timed by interrupt (no NewPing needed)
-    bool beginEchoSensor(int trig, int echo, int maxDistCm = 200) {
-      return beginEchoImpl(trig, echo, maxDistCm, MOTORDRIVE_PCINT_ENABLED);
+  switch (_navState) {
+    case NAV_FORWARD: {
+      if (!_navPinging) _navPinging = startDistance(1) || _pingActive;
+      if (_navPinging && _pingReady) {
+        _navPinging = false;
+        if (_lastDistance < minDistance && _lastDistance > 0) {
+          stop(true);
+          backward(speed);
+          _movementTimer = now;
+          _navState = NAV_BACKING_UP;
+          break;
+        }
+      }
+      forward(speed);
+      break;
     }
 
-    // Turn tuning
-    void setGyroDeadband(float dps);
-    void setTurnSlowdown(float angleDeg, int speed);
-    void setTurnTolerance(float deg);
+    case NAV_BACKING_UP:
+      if (now - _movementTimer >= 500) {
+        _navGyroTurn = headingAvailable();
+        if (_navGyroTurn) turnAngle(-90.0f, speed);
+        else              left(speed);
+        _movementTimer = now;
+        _navState = NAV_TURNING_LEFT;
+      }
+      break;
 
-    bool isCalibrating() const;
-    bool isTurning() const;
-    bool isDrivingStraight() const;
-    bool hasGyro() const;
-    ImuModel imuModel() const;
-    float getYawDeg() const;
+    case NAV_TURNING_LEFT: {
+      bool done = _navGyroTurn ? !isTurning() : (now - _movementTimer >= 400);
+      if (done) {
+        forward(speed);
+        _navState = NAV_FORWARD;
+      }
+      break;
+    }
+  }
+}
 
-  private:
-    static const uint8_t MAX_SAMPLES = 9;
+// ---------------- IMU ----------------
 
-    int _in1, _in2, _in3, _in4;
-    int _enA = -1, _enB = -1;
-    DriverMode _driverMode = DRIVER_CLASSIC_PWM;
-    bool _begun = false;
+void MotorDrive::finishGyroBegin() {
+  _hasGyro = true;
+  _hasCompass = false;
+  _headingValid = false;
+  _yawDeg = _odomYaw = 0.0f;
+  _lastGyroMs = millis();
+}
 
-    // Sonar (members exist in every build so the class layout never changes)
-    void* _sonar = nullptr;
-    int (*_ping)(void*) = nullptr;
-    void (*_freeSonar)(void*) = nullptr;
-    bool _hasSensor = false;
-    bool _pingActive = false;
-    bool _pingReady = false;
-    uint8_t _pingTarget = 1;
-    uint8_t _pingCount = 0;
-    int _pingBuf[MAX_SAMPLES];
-    int _lastDistance = 999;
-    unsigned long _lastPingMs = 0;
+bool MotorDrive::beginGyro(uint8_t mpuAddr, TwoWire &wirePort) {
+  _hasGyro = false;
+  if (!imu.begin(mpuAddr, wirePort)) return false;
+  finishGyroBegin();
+  return true;
+}
 
-    // Output shaping
-    uint8_t _leftMax  = 200;
-    uint8_t _rightMax = 175;
-    uint8_t _minDuty  = 0;
-    uint16_t _pwmRange = 255;
-    uint16_t _rampRate = 0;
+bool MotorDrive::beginGyroSPI(int csPin, SPIClass &spiPort, uint32_t dataHz) {
+  _hasGyro = false;
+  if (!imu.beginSPI(csPin, spiPort, dataHz)) return false;
+  finishGyroBegin();
+  return true;
+}
 
-    // Signed duty in PWM units
-    float _curL = 0, _curR = 0;
-    long _tgtL = 0, _tgtR = 0;
-    long _floorL = 0, _floorR = 0;
-    unsigned long _lastRampMs = 0;
+void MotorDrive::sleep() {
+  stop(false);
+  _calibrating = false;
+  imu.sleep();
+}
 
-    // Heading hold
-    bool _straight = false;
-    int _straightSpeed = 0;
-    float _straightHeading = 0.0f;
-    float _headingGain = 2.0f;
-    uint8_t _maxCorrection = 25;
-    bool _gyroInverted = false;
+void MotorDrive::wake() {
+  imu.wake();
+  _lastGyroMs = millis();
+  _headingValid = false;
+}
 
-    // Navigation
-    NavState _navState = NAV_FORWARD;
-    unsigned long _movementTimer = 0;
-    bool _navPinging = false;
-    bool _navGyroTurn = false;
+void MotorDrive::startGyroCalibration(uint16_t samples, uint16_t intervalMs) {
+  if (!_hasGyro) return;
+  stop(true);
+  _calibrating = true;
+  _calibTargetSamples = (samples == 0) ? 1 : samples;
+  _calibCount = 0;
+  _calibIntervalMs = intervalMs;
+  _calibSumRaw = 0;
+  _lastCalibMs = millis();
+}
 
-    // Compass
-    bool _hasCompass = false;
-    bool _headingValid = false;
-    bool _magCal = false;
-    bool _magCalibrated = false;
-    float _heading = 0.0f;        // fused magnetic heading
-    float _declination = 0.0f, _compassOffset = 0.0f;
-    float _filterWeight = 0.05f, _headingTolDeg = 5.0f;
-    CompassCalibration _cal = {0.0f, 0.0f, 1.0f, 1.0f};
-    float _minX = 0, _maxX = 0, _minY = 0, _maxY = 0;
-    uint16_t _magSamples = 0;
-    unsigned long _lastMagMs = 0, _lastPollMs = 0, _magCalStartMs = 0, _magCalDurationMs = 0;
+void MotorDrive::turnAngle(float targetDeg, int speed, unsigned long fallbackMs) {
+  _turnTargetDeg = targetDeg;
+  _turnAccumDeg = 0.0f;
+  _turnSpeed = speed;
+  _fallbackMs = fallbackMs;
+  _turnStartMs = millis();
+  _lastGyroMs = _turnStartMs;
 
-    HeadingMode _headingMode = HEADING_IDLE;
-    bool _moveAfterAlign = false;
-    bool _headingFailed = false;
-    float _targetHeading = 0.0f;
-    int _headingSpeed = 45;
-    unsigned long _headingStartMs = 0, _headingLimitMs = 0, _moveDurationMs = 0;
+  if (!headingAvailable() || fabsf(targetDeg) < 0.5f) {
+    _turnState = TURN_IDLE;
+    return;
+  }
 
-    // Gyro
-    bool _hasGyro = false;
-    float _gyroZOffsetDps = 0.0f;
-    float _yawDeg = 0.0f;
-    float _deadbandDps = 0.35f;
+  cancelModes();
+  _turnState = TURN_IN_PROGRESS;
+  int s = (targetDeg > 0.0f) ? speed : -speed;
+  commandPct(s, -s, false);
+}
 
-    bool _calibrating = false;
-    uint16_t _calibTargetSamples = 0;
-    uint16_t _calibCount = 0;
-    uint16_t _calibIntervalMs = 5;
-    long _calibSumRaw = 0;
-    unsigned long _lastCalibMs = 0;
+void MotorDrive::cancelTurn() {
+  _calibrating = false;
+  stop(true);
+}
 
-    TurnState _turnState = TURN_IDLE;
-    float _turnTargetDeg = 0.0f;
-    float _turnAccumDeg = 0.0f;
-    float _slowAngleDeg = 20.0f;
-    float _toleranceDeg = 2.0f;
-    int _slowSpeed = 38;
-    int _turnSpeed = 55;
-    unsigned long _lastGyroMs = 0;
-    unsigned long _turnStartMs = 0;
-    unsigned long _fallbackMs = 2500;
+void MotorDrive::updateGyroIntegration(unsigned long nowMs) {
+  if (!_hasGyro) return;
+  if (imu.isSleeping()) {
+    _lastGyroMs = nowMs;
+    return;
+  }
+  int16_t raw = 0;
 
-    // External yaw
-    bool _extActive = false, _extInverted = false;
-    float _extLast = 0;
-    unsigned long _extMs = 0, _extTimeoutMs = 250;
+  if (_calibrating) {
+    if (nowMs - _lastCalibMs < _calibIntervalMs) return;
+    _lastCalibMs = nowMs;
+    if (!imu.readGyroZRaw(raw)) return;
+    _calibSumRaw += raw;
+    if (++_calibCount >= _calibTargetSamples) {
+      _gyroZOffsetDps = ((float)_calibSumRaw / _calibCount) / imu.gyroLsbPerDps();
+      _calibrating = false;
+      if (!_extActive) _yawDeg = _odomYaw = 0.0f;
+      _lastGyroMs = nowMs;
+    }
+    return;
+  }
 
-    // Encoders and odometry
-    bool _hasEncoders = false;
-    float _cmPerTick = 0, _circumferenceCm = 0, _trackCm = 0;
-    float _x = 0, _y = 0, _theta = 0, _travelCm = 0, _odomYaw = 0;
-    long _odomTicks[2] = {0, 0};
-    long _speedTicks[2] = {0, 0};
-    unsigned long _speedTickUs[2] = {0, 0};
-    unsigned long _speedMs = 0;
-    float _speed[2] = {0, 0};
+  if (_extActive) return;  // setExternalYaw() supplies rotation
 
-    // Velocity control
-    bool _velocityActive = false, _speedFault = false;
-    float _target[2] = {0, 0}, _integ[2] = {0, 0}, _pidPrev[2] = {0, 0};
-    float _kp = 1.0f, _ki = 2.0f, _kd = 0.0f, _maxSpeed = 50.0f;
-    unsigned long _targetStartMs[2] = {0, 0};
-    unsigned long _cmdMs = 0, _cmdTimeoutMs = 0;
+  unsigned long dtMs = nowMs - _lastGyroMs;
+  if (dtMs == 0) return;
+  _lastGyroMs = nowMs;
+  if (!imu.readGyroZRaw(raw)) return;
 
-    // Distance moves
-    bool _distActive = false, _moveFailed = false, _distUsesYaw = false;
-    float _distGoalCm = 0, _distYaw = 0;
-    int _distSign = 1, _distSpeed = 55;
-    long _distStart[2] = {0, 0}, _distLast[2] = {0, 0};
-    unsigned long _distTickMs[2] = {0, 0};
+  float dps = ((float)raw / imu.gyroLsbPerDps()) - _gyroZOffsetDps;
+  if (fabsf(dps) < _deadbandDps) dps = 0.0f;
+  if (_gyroInverted) dps = -dps;
 
-    // Echo sensor
-    bool _echoMode = false;
-    int _trigPin = -1, _maxDistCm = 200;
-    unsigned long _trigUs = 0;
+  applyYawDelta(dps * ((float)dtMs / 1000.0f));
+}
 
-    bool beginEchoImpl(int trig, int echo, int maxDistCm, bool pinChange);
-    void serviceEcho();
-    void storePing(int cm);
-    void applyYawDelta(float deltaDeg);
-    void checkYawSource();
-    void serviceOdometry();
-    void serviceVelocity(unsigned long nowMs);
-    void driveVelocity(float dt);
-    unsigned long tickTime(uint8_t i) const;
-    void serviceDistance(unsigned long nowMs);
+void MotorDrive::updateTurnState(unsigned long nowMs) {
+  if (_turnState != TURN_IN_PROGRESS) return;
 
-    long pctToDuty(int pct, uint8_t maxPwm) const;
-    long scalePwm(uint8_t pwm) const;
-    void command(long l, long r, long floorL, long floorR, bool ramped);
-    void commandPct(int leftPct, int rightPct, bool ramped);
-    void writeOutputs();
-    void writeChannel(int pinA, int pinB, int en, long signedDuty);
-    void writeLevel(int pin, bool high);
-    void serviceRamp(unsigned long nowMs);
-    void serviceStraight();
-    void servicePing();
-    void cancelModes();
-    static int median(int* buf, int count);
+  float remaining = fabsf(_turnTargetDeg) - fabsf(_turnAccumDeg);
 
-    void finishGyroBegin();
-    void serviceCompass(unsigned long nowMs);
-    void serviceHeading(unsigned long nowMs);
-    void finishCompassCalibration();
-    void updateGyroIntegration(unsigned long nowMs);
-    void updateTurnState(unsigned long nowMs);
-};
+  if (remaining <= _toleranceDeg || nowMs - _turnStartMs >= _fallbackMs) {
+    stop(true);
+    return;
+  }
 
-#endif
+  int s = _turnSpeed;
+  if (remaining < _slowAngleDeg && s > _slowSpeed) s = _slowSpeed;
+  if (_turnTargetDeg < 0.0f) s = -s;
+  commandPct(s, -s, false);
+}
+
+void MotorDrive::update() {
+  unsigned long nowMs = millis();
+  updateGyroIntegration(nowMs);
+  checkYawSource();
+  updateTurnState(nowMs);
+  serviceCompass(nowMs);
+  serviceHeading(nowMs);
+  serviceStraight();
+  serviceOdometry();
+  serviceVelocity(millis());
+  serviceDistance(millis());
+  serviceRamp(millis());  // fresh time: the steps above can restart the ramp clock
+  servicePing();
+}
+
+void MotorDrive::setGyroDeadband(float dps) { _deadbandDps = fabsf(dps); }
+
+void MotorDrive::setTurnSlowdown(float angleDeg, int speed) {
+  _slowAngleDeg = angleDeg;
+  _slowSpeed = constrain(speed, 0, 100);
+}
+
+void MotorDrive::setTurnTolerance(float deg) { _toleranceDeg = fabsf(deg); }
+
+bool MotorDrive::isCalibrating() const { return _calibrating; }
+bool MotorDrive::isTurning() const { return _turnState == TURN_IN_PROGRESS; }
+bool MotorDrive::isDrivingStraight() const { return _straight; }
+bool MotorDrive::hasGyro() const { return _hasGyro; }
+ImuModel MotorDrive::imuModel() const { return imu.model(); }
+float MotorDrive::getYawDeg() const { return _yawDeg; }
+
+// ---------------- Compass ----------------
+
+bool MotorDrive::beginCompass() {
+  _hasCompass = _hasGyro && imu.beginMag();
+  _headingValid = false;
+  return _hasCompass;
+}
+
+void MotorDrive::startCompassCalibration(int spinSpeed, unsigned long durationMs) {
+  if (!_hasCompass) return;
+  stop(false);
+  _calibrating = false;
+  _magCal = true;
+  _magSamples = 0;
+  _magCalStartMs = millis();
+  _magCalDurationMs = durationMs;
+  int s = clampPct(spinSpeed);
+  if (s != 0) commandPct(s, -s, false);
+}
+
+void MotorDrive::finishCompassCalibration() {
+  float rx = (_maxX - _minX) / 2.0f;
+  float ry = (_maxY - _minY) / 2.0f;
+  // Too small a swing means the robot did not turn far enough: keep the old values
+  if (_magSamples > 20 && rx > 5.0f && ry > 5.0f) {
+    float avg = (rx + ry) / 2.0f;
+    _cal.offsetX = (_maxX + _minX) / 2.0f;
+    _cal.offsetY = (_maxY + _minY) / 2.0f;
+    _cal.scaleX = avg / rx;
+    _cal.scaleY = avg / ry;
+    _magCalibrated = true;
+  }
+  _headingValid = false;
+  stop(true);
+}
+
+void MotorDrive::serviceCompass(unsigned long nowMs) {
+  if (_magCal && nowMs - _magCalStartMs >= _magCalDurationMs) finishCompassCalibration();
+  if (!_hasCompass || imu.isSleeping() || nowMs - _lastPollMs < 10) return;
+  _lastPollMs = nowMs;
+
+  float x, y, z;
+  if (!imu.readMag(x, y, z)) return;
+  if (_gyroInverted) y = -y;  // chip mounted face down
+  _lastMagMs = nowMs;
+
+  if (_magCal) {
+    if (_magSamples == 0) { _minX = _maxX = x; _minY = _maxY = y; }
+    if (x < _minX) _minX = x;
+    if (x > _maxX) _maxX = x;
+    if (y < _minY) _minY = y;
+    if (y > _maxY) _maxY = y;
+    _magSamples++;
+    return;
+  }
+
+  // Robot level, X forward, Y left
+  float hx = (x - _cal.offsetX) * _cal.scaleX;
+  float hy = (y - _cal.offsetY) * _cal.scaleY;
+  float mag = wrap360(atan2(hy, hx) * 57.29578f);
+
+  if (!_headingValid) {
+    _heading = mag;
+    _headingValid = true;
+  } else {
+    _heading = wrap360(_heading + _filterWeight * wrap180(mag - _heading));
+  }
+}
+
+bool MotorDrive::pointTo(float headingDeg, int speed, unsigned long timeoutMs) {
+  if (!_hasCompass || imu.isSleeping() || _calibrating || _magCal) return false;
+  if (isPointing() && fabsf(wrap180(headingDeg - _targetHeading)) < 0.5f) {
+    _headingSpeed = constrain(speed, 0, 100);  // repeat call: keep the timeout running
+    return true;
+  }
+  cancelModes();
+  _targetHeading = wrap360(headingDeg);
+  _headingSpeed = constrain(speed, 0, 100);
+  _headingLimitMs = timeoutMs;
+  _headingStartMs = millis();
+  if (!_headingValid) _lastMagMs = _headingStartMs;
+  _moveAfterAlign = false;
+  _headingFailed = false;
+  _headingMode = HEADING_ALIGN;
+  return true;
+}
+
+bool MotorDrive::moveTo(float headingDeg, int speed, unsigned long durationMs) {
+  if (isMovingToHeading() && fabsf(wrap180(headingDeg - _targetHeading)) < 0.5f) {
+    _headingSpeed = constrain(speed, 0, 100);  // repeat call: don't realign or restart the timer
+    _moveDurationMs = durationMs;
+    return true;
+  }
+  if (!pointTo(headingDeg, speed)) return false;
+  _moveAfterAlign = true;
+  _moveDurationMs = durationMs;
+  return true;
+}
+
+void MotorDrive::serviceHeading(unsigned long nowMs) {
+  if (_headingMode == HEADING_IDLE) return;
+
+  if (nowMs - _lastMagMs > 500) {  // never steer on stale data
+    stop(true);
+    _headingFailed = true;
+    return;
+  }
+  if (!_headingValid) return;
+
+  float err = wrap180(_targetHeading - getHeading());  // positive = turn right
+
+  if (_headingMode == HEADING_ALIGN) {
+    if (fabsf(err) <= _headingTolDeg) {
+      if (!_moveAfterAlign) {
+        stop(true);
+        return;
+      }
+      _headingMode = HEADING_MOVE;
+      _headingStartMs = nowMs;
+    } else if (nowMs - _headingStartMs >= _headingLimitMs) {
+      stop(true);
+      _headingFailed = true;
+      return;
+    } else {
+      int s = _headingSpeed;
+      if (fabsf(err) < _slowAngleDeg && s > _slowSpeed) s = _slowSpeed;
+      if (err < 0.0f) s = -s;
+      commandPct(s, -s, false);
+      return;
+    }
+  }
+
+  if (_moveDurationMs != 0 && nowMs - _headingStartMs >= _moveDurationMs) {
+    stop(true);
+    return;
+  }
+  float limit = min((float)_maxCorrection, (float)_headingSpeed);
+  float corr = constrain(_headingGain * err, -limit, limit);
+  int k = (int)(corr >= 0 ? corr + 0.5f : corr - 0.5f);
+  commandPct(_headingSpeed + k, _headingSpeed - k, true);
+}
+
+void MotorDrive::setMoveSpeed(int speed) { _headingSpeed = constrain(speed, 0, 100); }
+
+float MotorDrive::getHeading() const {
+  if (!_headingValid) return -1.0f;
+  return wrap360(_heading + _declination + _compassOffset);
+}
+
+void MotorDrive::setCompassCalibration(const CompassCalibration &cal) {
+  _cal = cal;
+  _magCalibrated = true;
+  _headingValid = false;
+}
+
+void MotorDrive::setCompassFilter(float weight) { _filterWeight = constrain(weight, 0.01f, 1.0f); }
+void MotorDrive::setDeclination(float deg) { _declination = deg; }
+void MotorDrive::setCompassOffset(float deg) { _compassOffset = deg; }
+void MotorDrive::setHeadingTolerance(float deg) { _headingTolDeg = fabsf(deg); }
+CompassCalibration MotorDrive::getCompassCalibration() const { return _cal; }
+bool MotorDrive::hasCompass() const { return _hasCompass; }
+bool MotorDrive::headingReady() const { return _headingValid; }
+bool MotorDrive::isCompassCalibrating() const { return _magCal; }
+bool MotorDrive::isCompassCalibrated() const { return _magCalibrated; }
+bool MotorDrive::isPointing() const { return _headingMode == HEADING_ALIGN && !_moveAfterAlign; }
+bool MotorDrive::isMovingToHeading() const { return _headingMode != HEADING_IDLE && _moveAfterAlign; }
+bool MotorDrive::headingFailed() const { return _headingFailed; }
