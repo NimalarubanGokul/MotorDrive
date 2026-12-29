@@ -1,0 +1,115 @@
+name: Arduino CI
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'src/**'
+      - 'examples/**'
+      - 'library.properties'
+      - 'keywords.txt'
+      - '.github/workflows/arduino-ci.yml'
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  metadata-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate library metadata files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f library.properties
+          test -f keywords.txt
+          test -f LICENSE
+          test -f README.md
+          grep -qE '^name=MotorDrive$' library.properties
+          grep -qE '^version=' library.properties
+          grep -qE '^architectures=' library.properties
+          echo "Metadata checks passed."
+
+  compile-examples:
+    needs: metadata-lint
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - name: avr-uno
+            fqbn: arduino:avr:uno
+            core_url: ""
+            core_pkg: arduino:avr
+          - name: esp32-devkit
+            fqbn: esp32:esp32:esp32
+            core_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+            core_pkg: esp32:esp32
+          - name: renesas-uno-r4-wifi
+            fqbn: arduino:renesas_uno:unor4wifi
+            core_url: ""
+            core_pkg: arduino:renesas_uno
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install arduino-cli
+        uses: arduino/setup-arduino-cli@v1
+        with:
+          version: latest
+
+      - name: Configure board cores and cache
+        id: cache-arduino
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15
+            ~/Arduino/libraries
+          key: arduino-${{ matrix.target.name }}-${{ hashFiles('.github/workflows/arduino-ci.yml') }}
+
+      - name: Update index and install core
+        shell: bash
+        run: |
+          set -euo pipefail
+          arduino-cli config init --overwrite || true
+          if [ -n "${{ matrix.target.core_url }}" ]; then
+            arduino-cli config add board_manager.additional_urls "${{ matrix.target.core_url }}"
+          fi
+          arduino-cli core update-index
+          arduino-cli core install "${{ matrix.target.core_pkg }}"
+
+      - name: Link MotorDrive into Arduino libraries folder
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${HOME}/Arduino/libraries"
+          rm -rf "${HOME}/Arduino/libraries/MotorDrive"
+          ln -s "${GITHUB_WORKSPACE}" "${HOME}/Arduino/libraries/MotorDrive"
+
+      - name: Compile all examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          failures=0
+          count=0
+          for sketch in examples/*/*.ino; do
+            count=$((count + 1))
+            echo "::group::Compiling ${sketch} for ${{ matrix.target.fqbn }}"
+            if ! arduino-cli compile \
+              --fqbn "${{ matrix.target.fqbn }}" \
+              --warnings all \
+              --build-property "compiler.cpp.extra_flags=-Wall -Wextra" \
+              "${sketch}"; then
+              echo "::error::Failed compiling ${sketch} on ${{ matrix.target.name }}"
+              failures=$((failures + 1))
+            fi
+            echo "::endgroup::"
+          done
+          echo "Compiled ${count} sketches on ${{ matrix.target.name }} with ${failures} failure(s)."
+          test "${count}" -gt 0
+          test "${failures}" -eq 0
