@@ -62,9 +62,14 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install arduino-cli
-        uses: arduino/setup-arduino-cli@v1
-        with:
-          version: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR="${RUNNER_TEMP}/bin" sh
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/bin/arduino-cli" version
 
       - name: Configure board cores and cache
         id: cache-arduino
@@ -75,7 +80,7 @@ jobs:
             ~/Arduino/libraries
           key: arduino-${{ matrix.target.name }}-${{ hashFiles('.github/workflows/arduino-ci.yml') }}
 
-      - name: Update index and install core
+      - name: Update index, install core, and install dependencies
         shell: bash
         run: |
           set -euo pipefail
@@ -85,6 +90,7 @@ jobs:
           fi
           arduino-cli core update-index
           arduino-cli core install "${{ matrix.target.core_pkg }}"
+          arduino-cli lib install NewPing || true
 
       - name: Link MotorDrive into Arduino libraries folder
         shell: bash
