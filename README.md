@@ -41,8 +41,6 @@ To build one yourself:
 3. Upload every file from the library's `src/` folder into the project.
 4. Press the play button.
 
-Not covered: the MPU9250 compass, SPI, IMU interrupts and wake-on-motion, and real motor
-or wheel behaviour.
 
 ## Wiring
 
