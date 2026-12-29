@@ -71,6 +71,14 @@ void MotorDrive::begin() {
     if (_enRL >= 0) pinMode(_enRL, OUTPUT);
     if (_enRR >= 0) pinMode(_enRR, OUTPUT);
   }
+
+  for (uint8_t i = 0; i < _channelCount; i++) {
+    if (!_channels[i].active || _channels[i].useI2C) continue;
+    if (_channels[i].pinA >= 0) pinMode(_channels[i].pinA, OUTPUT);
+    if (_channels[i].pinB >= 0) pinMode(_channels[i].pinB, OUTPUT);
+    if (_channels[i].enPin >= 0) pinMode(_channels[i].enPin, OUTPUT);
+  }
+
   _begun = true;
   stop(false);
 }
@@ -93,6 +101,53 @@ void MotorDrive::setRearEnablePins(int enRL, int enRR) {
 void MotorDrive::setDriverMode(DriverMode mode) {
   _driverMode = mode;
   stop(false);
+}
+
+void MotorDrive::setI2CDriver(TwoWire &wire, uint8_t addr, I2CWriteCallback cb, void *ctx) {
+  _i2cWire = &wire;
+  _i2cAddr = addr;
+  _i2cCb = cb;
+  _i2cCtx = ctx;
+}
+
+void MotorDrive::clearMotors() {
+  _channelCount = 0;
+  for (uint8_t i = 0; i < MOTORDRIVE_MAX_CHANNELS; i++) {
+    _channels[i] = MotorChannel{};
+  }
+}
+
+bool MotorDrive::addMotor(int pinA, int pinB, uint8_t side, int enPin, bool invert) {
+  if (_channelCount >= MOTORDRIVE_MAX_CHANNELS) return false;
+  MotorChannel &ch = _channels[_channelCount++];
+  ch.pinA = pinA;
+  ch.pinB = pinB;
+  ch.enPin = enPin;
+  ch.side = (side != 0) ? 1 : 0;
+  ch.i2cChannel = 0;
+  ch.invert = invert;
+  ch.useI2C = false;
+  ch.active = true;
+  if (_begun) {
+    if (pinA >= 0) pinMode(pinA, OUTPUT);
+    if (pinB >= 0) pinMode(pinB, OUTPUT);
+    if (enPin >= 0) pinMode(enPin, OUTPUT);
+  }
+  return true;
+}
+
+bool MotorDrive::addI2CMotor(uint8_t i2cChannel, uint8_t side, bool invert) {
+  if (_channelCount >= MOTORDRIVE_MAX_CHANNELS) return false;
+  MotorChannel &ch = _channels[_channelCount++];
+  ch.pinA = -1;
+  ch.pinB = -1;
+  ch.enPin = -1;
+  ch.side = (side != 0) ? 1 : 0;
+  ch.i2cChannel = i2cChannel;
+  ch.invert = invert;
+  ch.useI2C = true;
+  ch.active = true;
+  return true;
 }
 
 void MotorDrive::setTrim(uint8_t leftMax, uint8_t rightMax) {
@@ -375,11 +430,34 @@ void MotorDrive::writeChannel(int pinA, int pinB, int en, long signedDuty) {
 void MotorDrive::writeOutputs() {
   if (_curL != 0) MotorDriveISR::direction[0] = _curL > 0 ? 1 : -1;
   if (_curR != 0) MotorDriveISR::direction[1] = _curR > 0 ? 1 : -1;
-  writeChannel(_in1, _in2, _enA, (long)_curL);
-  writeChannel(_in3, _in4, _enB, (long)_curR);
-  if (_has4WD) {
-    writeChannel(_rlIn1, _rlIn2, _enRL, (long)_curL);
-    writeChannel(_rrIn1, _rrIn2, _enRR, (long)_curR);
+
+  long dutyL = (long)_curL;
+  long dutyR = (long)_curR;
+
+  if (_driverMode == DRIVER_I2C && _i2cCb != nullptr && _i2cWire != nullptr) {
+    _i2cCb(*_i2cWire, _i2cAddr, 0, (int16_t)constrain(dutyL, -32767L, 32767L), _i2cCtx);
+    _i2cCb(*_i2cWire, _i2cAddr, 1, (int16_t)constrain(dutyR, -32767L, 32767L), _i2cCtx);
+  } else {
+    writeChannel(_in1, _in2, _enA, dutyL);
+    writeChannel(_in3, _in4, _enB, dutyR);
+    if (_has4WD) {
+      writeChannel(_rlIn1, _rlIn2, _enRL, dutyL);
+      writeChannel(_rrIn1, _rrIn2, _enRR, dutyR);
+    }
+  }
+
+  for (uint8_t i = 0; i < _channelCount; i++) {
+    const MotorChannel &ch = _channels[i];
+    if (!ch.active) continue;
+    long d = (ch.side == 0) ? dutyL : dutyR;
+    if (ch.invert) d = -d;
+    if (ch.useI2C) {
+      if (_i2cCb != nullptr && _i2cWire != nullptr) {
+        _i2cCb(*_i2cWire, _i2cAddr, ch.i2cChannel, (int16_t)constrain(d, -32767L, 32767L), _i2cCtx);
+      }
+    } else {
+      writeChannel(ch.pinA, ch.pinB, ch.enPin, d);
+    }
   }
 }
 
@@ -461,20 +539,40 @@ void MotorDrive::stop(bool brake) {
   // 4-pin classic drivers coast, as in 2.0.x
   bool doBrake = brake && (hasEn || _driverMode == DRIVER_MX1508);
 
-  writeLevel(_in1, doBrake);
-  writeLevel(_in2, doBrake);
-  writeLevel(_in3, doBrake);
-  writeLevel(_in4, doBrake);
-  if (_enA >= 0) analogWrite(_enA, doBrake ? _pwmRange : 0);
-  if (_enB >= 0) analogWrite(_enB, doBrake ? _pwmRange : 0);
+  if (_driverMode == DRIVER_I2C && _i2cCb != nullptr && _i2cWire != nullptr) {
+    _i2cCb(*_i2cWire, _i2cAddr, 0, 0, _i2cCtx);
+    _i2cCb(*_i2cWire, _i2cAddr, 1, 0, _i2cCtx);
+  } else {
+    writeLevel(_in1, doBrake);
+    writeLevel(_in2, doBrake);
+    writeLevel(_in3, doBrake);
+    writeLevel(_in4, doBrake);
+    if (_enA >= 0) analogWrite(_enA, doBrake ? _pwmRange : 0);
+    if (_enB >= 0) analogWrite(_enB, doBrake ? _pwmRange : 0);
 
-  if (_has4WD) {
-    writeLevel(_rlIn1, doBrake);
-    writeLevel(_rlIn2, doBrake);
-    writeLevel(_rrIn1, doBrake);
-    writeLevel(_rrIn2, doBrake);
-    if (_enRL >= 0) analogWrite(_enRL, doBrake ? _pwmRange : 0);
-    if (_enRR >= 0) analogWrite(_enRR, doBrake ? _pwmRange : 0);
+    if (_has4WD) {
+      writeLevel(_rlIn1, doBrake);
+      writeLevel(_rlIn2, doBrake);
+      writeLevel(_rrIn1, doBrake);
+      writeLevel(_rrIn2, doBrake);
+      if (_enRL >= 0) analogWrite(_enRL, doBrake ? _pwmRange : 0);
+      if (_enRR >= 0) analogWrite(_enRR, doBrake ? _pwmRange : 0);
+    }
+  }
+
+  for (uint8_t i = 0; i < _channelCount; i++) {
+    const MotorChannel &ch = _channels[i];
+    if (!ch.active) continue;
+    if (ch.useI2C) {
+      if (_i2cCb != nullptr && _i2cWire != nullptr) {
+        _i2cCb(*_i2cWire, _i2cAddr, ch.i2cChannel, 0, _i2cCtx);
+      }
+    } else {
+      bool chBrake = brake && (ch.enPin >= 0 || _driverMode == DRIVER_MX1508);
+      if (ch.pinA >= 0) writeLevel(ch.pinA, chBrake);
+      if (ch.pinB >= 0) writeLevel(ch.pinB, chBrake);
+      if (ch.enPin >= 0) analogWrite(ch.enPin, chBrake ? _pwmRange : 0);
+    }
   }
 }
 
