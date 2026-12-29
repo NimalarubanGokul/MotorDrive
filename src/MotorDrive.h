@@ -6,6 +6,10 @@
 #include "MotorDriveIMU.h"
 #include "MotorDriveISR.h"
 
+#ifndef MOTORDRIVE_MAX_CHANNELS
+  #define MOTORDRIVE_MAX_CHANNELS 8
+#endif
+
 // Non-blocking echo on a pin without an external interrupt (AVR only). Define before
 // the include, in one file only. Conflicts with SoftwareSerial.
 #if defined(MOTORDRIVE_USE_PCINT) && defined(ARDUINO_ARCH_AVR)
@@ -58,7 +62,8 @@ enum TurnState {
 
 enum DriverMode {
   DRIVER_CLASSIC_PWM, // L298N / L293D / TB6612 style
-  DRIVER_MX1508       // MX1508 dual H-bridge (brake/coast)
+  DRIVER_MX1508,      // MX1508 dual H-bridge (brake/coast)
+  DRIVER_I2C          // Custom I2C expander / PWM controller callback
 };
 
 enum Direction {  // compass headings in degrees
@@ -84,6 +89,20 @@ class MotorDrive {
       uint8_t rightMinPwm;
       bool usedEncoders;
       bool valid;
+    };
+
+    typedef void (*I2CWriteCallback)(TwoWire &wire, uint8_t addr, uint8_t channel,
+                                     int16_t signedDuty, void *ctx);
+
+    struct MotorChannel {
+      int pinA = -1;
+      int pinB = -1;
+      int enPin = -1;
+      uint8_t side = 0;       // 0 = left, 1 = right
+      uint8_t i2cChannel = 0;
+      bool invert = false;
+      bool useI2C = false;
+      bool active = false;
     };
 
     MotorDriveIMU imu;  // raw data, FIFO, interrupts, temperature, sleep
@@ -117,6 +136,15 @@ class MotorDrive {
     void setRearEnablePins(int enRL, int enRR);
     void setDriverMode(DriverMode mode);
     bool is4WD() const { return _has4WD; }
+
+    // v2.3.2: I2C motor driver hook
+    void setI2CDriver(TwoWire &wire, uint8_t addr, I2CWriteCallback cb, void *ctx = nullptr);
+
+    // v2.3.2: 1-to-N multi-motor registry (bounded by MOTORDRIVE_MAX_CHANNELS)
+    void clearMotors();
+    uint8_t motorCount() const { return _channelCount; }
+    bool addMotor(int pinA, int pinB, uint8_t side, int enPin = -1, bool invert = false);
+    bool addI2CMotor(uint8_t i2cChannel, uint8_t side, bool invert = false);
 
     // Output shaping. All PWM values here use the 0-255 scale.
     void setTrim(uint8_t leftMax, uint8_t rightMax);
@@ -276,6 +304,16 @@ class MotorDrive {
     int _enRL = -1, _enRR = -1;
     DriverMode _driverMode = DRIVER_CLASSIC_PWM;
     bool _begun = false;
+
+    // I2C driver state
+    TwoWire *_i2cWire = &Wire;
+    uint8_t _i2cAddr = 0;
+    I2CWriteCallback _i2cCb = nullptr;
+    void *_i2cCtx = nullptr;
+
+    // Multi-motor channels (1..MOTORDRIVE_MAX_CHANNELS)
+    MotorChannel _channels[MOTORDRIVE_MAX_CHANNELS];
+    uint8_t _channelCount = 0;
 
     // Sonar (members exist in every build so the class layout never changes)
     void* _sonar = nullptr;
