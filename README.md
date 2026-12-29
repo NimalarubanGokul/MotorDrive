@@ -2,8 +2,9 @@
 
 # MotorDrive
 
-Arduino library for dual DC motor drivers (**L298N**, **L293D**, **TB6612FNG**, **MX1508 / TC1508A**)
-with optional **NewPing** ultrasonic sensing and **MPU-6050 / 6500 / 9250** gyro control.
+Arduino library for dual DC motor drivers (**L298N**, **L293D**, **TB6612FNG**, **MX1508 / TC1508A**,
+custom **I2C** callbacks, and 1-to-N channel arrays) with optional **NewPing** ultrasonic sensing
+and **MPU-6050 / 6500 / 9250** gyro control.
 
 ## Quick start
 
@@ -24,7 +25,7 @@ void loop() {
 }
 ```
 
-## Calibration, diagnostics & positional PID
+## Calibration, diagnostics, I2C & multi-motor (v2.3.2)
 
 ```cpp
 robot.begin();
@@ -32,6 +33,10 @@ MotorDrive::DeadzoneResult dz = robot.calibrateDeadzone(40, 160, 120);
 robot.setMotorTrim(255, 255);
 robot.setPositionPID(0.35f, 0.02f, 0.08f, 3);
 robot.moveToTicks(400, 400, 70);
+
+// Optional 1..N extra PWM or I2C channels (bounded by MOTORDRIVE_MAX_CHANNELS, default 8)
+robot.addMotor(11, 12, 0);          // extra left-side channel
+robot.addI2CMotor(2, 1, false);     // extra right-side I2C channel
 
 // In loop():
 robot.update();
@@ -91,9 +96,13 @@ void setup() {
 With the jumpers left on, wire it as 4-pin (IN pins on PWM) and skip `setEnablePins()`.
 **L293D** and **TB6612FNG** work the same way (TB6612: PWMA/PWMB are the enables; tie STBY to VCC).
 
-### 4WD (mirrored front/rear axles)
+### 4WD & 1-to-N multi-motor channels
 
-Use the 8-pin constructor `MotorDrive(flIn1, flIn2, frIn1, frIn2, rlIn1, rlIn2, rrIn1, rrIn2, mode)` and optional `setRearEnablePins(enRL, enRR)` to mirror left/right outputs to rear motors. A single `MotorDrive` instance supports up to 4 wheels (2WD or mirrored 4WD); for 6+ wheels or independent per-wheel control, pair extra `MotorDrive` instances or extend the class.
+Use the 8-pin constructor `MotorDrive(flIn1, flIn2, frIn1, frIn2, rlIn1, rlIn2, rrIn1, rrIn2, mode)` and optional `setRearEnablePins(enRL, enRR)` to mirror left/right outputs to rear motors. For additional channels, call `addMotor()` or `addI2CMotor()` (up to `MOTORDRIVE_MAX_CHANNELS`, default `8`).
+
+### I2C motor driver callback
+
+Pass a `TwoWire` bus, 7-bit address, and callback via `setI2CDriver(Wire, addr, writeFn, ctx)` and select `DRIVER_I2C` or `addI2CMotor()`.
 
 ### MPU-6050 / MPU-6500
 
@@ -120,6 +129,8 @@ Mount it flat, chip facing up (or call `setGyroInverted(true)`). Call `Wire.begi
 | `printDiagnostics(stream, fmt)` | Streams `CSV` or `DIAGRAM` telemetry |
 | `setPositionPID(kp, ki, kd, tol)` | Configures closed-loop tick positioning |
 | `moveToTicks(l, r, maxSpeed)` | Non-blocking tick-target PID move |
+| `setI2CDriver(wire, addr, cb, ctx)` | Registers custom I2C driver writer |
+| `addMotor(...)` / `addI2CMotor(...)` | Adds extra left/right motor channels |
 | `setRampRate(pctPerSec)` | Needs `update()`. Gyro turns are not ramped |
 | `setPwmRange(max)` | For 10/12-bit PWM; also call your core's `analogWriteResolution()` |
 | `driveStraight(speed)` | Holds the heading at the first call; negative = backward |
@@ -137,7 +148,7 @@ Notes below reflect repository inspection and local CI configuration rather than
 
 | Capability | `MotorDrive` | `AlashMotorControlLite` | `PWMMotorControl` |
 |---|---|---|---|
-| Driver support | Classic PWM, MX1508, 4WD mirror | Multi-mode PWM control | PWM motor control |
+| Driver support | Classic PWM, MX1508, 4WD, I2C hook, 1..N | Multi-mode PWM control | PWM motor control |
 | CI build matrix | AVR, ESP32, Renesas UNO R4 | Workflow included | Varies by release |
 | Calibration & diagnostics | Deadzone scan, CSV/diagram stream | Example-focused | Telemetry/IMU focus |
 | Browser simulation | `extras/wokwi/` rigs | Not verified here | Not verified here |
