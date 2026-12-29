@@ -41,6 +41,13 @@ namespace {
 MotorDrive::MotorDrive(int in1, int in2, int in3, int in4, DriverMode mode)
   : _in1(in1), _in2(in2), _in3(in3), _in4(in4), _driverMode(mode) {}
 
+MotorDrive::MotorDrive(int flIn1, int flIn2, int frIn1, int frIn2,
+                       int rlIn1, int rlIn2, int rrIn1, int rrIn2,
+                       DriverMode mode)
+  : _in1(flIn1), _in2(flIn2), _in3(frIn1), _in4(frIn2),
+    _has4WD(true), _rlIn1(rlIn1), _rlIn2(rlIn2), _rrIn1(rrIn1), _rrIn2(rrIn2),
+    _driverMode(mode) {}
+
 MotorDrive::~MotorDrive() {
   if (_sonar && _freeSonar) _freeSonar(_sonar);
   _sonar = nullptr;
@@ -55,6 +62,15 @@ void MotorDrive::begin() {
   pinMode(_in4, OUTPUT);
   if (_enA >= 0) pinMode(_enA, OUTPUT);
   if (_enB >= 0) pinMode(_enB, OUTPUT);
+
+  if (_has4WD) {
+    if (_rlIn1 >= 0) pinMode(_rlIn1, OUTPUT);
+    if (_rlIn2 >= 0) pinMode(_rlIn2, OUTPUT);
+    if (_rrIn1 >= 0) pinMode(_rrIn1, OUTPUT);
+    if (_rrIn2 >= 0) pinMode(_rrIn2, OUTPUT);
+    if (_enRL >= 0) pinMode(_enRL, OUTPUT);
+    if (_enRR >= 0) pinMode(_enRR, OUTPUT);
+  }
   _begun = true;
   stop(false);
 }
@@ -63,6 +79,15 @@ void MotorDrive::setEnablePins(int enA, int enB) {
   _enA = enA;
   _enB = enB;
   if (_begun) begin();
+}
+
+void MotorDrive::setRearEnablePins(int enRL, int enRR) {
+  _enRL = enRL;
+  _enRR = enRR;
+  if (_begun) {
+    if (_enRL >= 0) pinMode(_enRL, OUTPUT);
+    if (_enRR >= 0) pinMode(_enRR, OUTPUT);
+  }
 }
 
 void MotorDrive::setDriverMode(DriverMode mode) {
@@ -220,6 +245,81 @@ void MotorDrive::printDiagnostics(Stream &out, DiagnosticsFormat fmt) const {
   out.println(slip ? F("YES") : F("NO"));
 }
 
+// ---------------- Positional PID ----------------
+
+void MotorDrive::setPositionPID(float kp, float ki, float kd, long toleranceTicks) {
+  _posKp = kp;
+  _posKi = ki;
+  _posKd = kd;
+  _posTolTicks = toleranceTicks < 0 ? 0 : toleranceTicks;
+}
+
+bool MotorDrive::moveToTicks(long leftTargetTicks, long rightTargetTicks, int maxSpeed) {
+  if (!_hasEncoders) return false;
+  cancelModes();
+  _posTarget[0] = leftTargetTicks;
+  _posTarget[1] = rightTargetTicks;
+  _posPrevMeas[0] = leftTicks();
+  _posPrevMeas[1] = rightTicks();
+  _posInteg[0] = 0.0f;
+  _posInteg[1] = 0.0f;
+  _posMaxSpeed = constrain(abs(maxSpeed), 1, 100);
+  _posLastMs = millis();
+  _posPidActive = true;
+  servicePositionPID(_posLastMs);
+  return true;
+}
+
+bool MotorDrive::isMovingToPosition() const {
+  return _posPidActive;
+}
+
+void MotorDrive::cancelPositionMove() {
+  _posPidActive = false;
+  stop(true);
+}
+
+void MotorDrive::servicePositionPID(unsigned long nowMs) {
+  if (!_posPidActive) return;
+
+  unsigned long dtMs = nowMs - _posLastMs;
+  if (dtMs < 20) return;
+  _posLastMs = nowMs;
+  float dt = dtMs / 1000.0f;
+
+  long meas[2] = {leftTicks(), rightTicks()};
+  long err[2] = {_posTarget[0] - meas[0], _posTarget[1] - meas[1]};
+
+  if (labs(err[0]) <= _posTolTicks && labs(err[1]) <= _posTolTicks) {
+    _posPidActive = false;
+    stop(true);
+    return;
+  }
+
+  int outPct[2] = {0, 0};
+  for (uint8_t i = 0; i < 2; i++) {
+    if (labs(err[i]) <= _posTolTicks) {
+      _posInteg[i] = 0.0f;
+      outPct[i] = 0;
+    } else {
+      float pTerm = _posKp * (float)err[i];
+      float dTerm = -_posKd * ((float)(meas[i] - _posPrevMeas[i]) / dt);
+      float candidateInteg = _posInteg[i] + _posKi * (float)err[i] * dt;
+      candidateInteg = constrain(candidateInteg, -(float)_posMaxSpeed, (float)_posMaxSpeed);
+
+      float raw = pTerm + candidateInteg + dTerm;
+      float clamped = constrain(raw, -(float)_posMaxSpeed, (float)_posMaxSpeed);
+      if ((raw == clamped) || (raw > clamped && err[i] < 0) || (raw < clamped && err[i] > 0)) {
+        _posInteg[i] = candidateInteg;
+      }
+      outPct[i] = (int)(clamped >= 0 ? clamped + 0.5f : clamped - 0.5f);
+    }
+    _posPrevMeas[i] = meas[i];
+  }
+
+  commandPct(outPct[0], outPct[1], false);
+}
+
 // ---------------- Output ----------------
 
 long MotorDrive::scalePwm(uint8_t pwm) const {
@@ -277,6 +377,10 @@ void MotorDrive::writeOutputs() {
   if (_curR != 0) MotorDriveISR::direction[1] = _curR > 0 ? 1 : -1;
   writeChannel(_in1, _in2, _enA, (long)_curL);
   writeChannel(_in3, _in4, _enB, (long)_curR);
+  if (_has4WD) {
+    writeChannel(_rlIn1, _rlIn2, _enRL, (long)_curL);
+    writeChannel(_rrIn1, _rrIn2, _enRR, (long)_curR);
+  }
 }
 
 void MotorDrive::command(long l, long r, long floorL, long floorR, bool ramped) {
@@ -328,6 +432,7 @@ void MotorDrive::cancelModes() {
   _headingMode = HEADING_IDLE;
   _magCal = false;
   _velocityActive = false;
+  _posPidActive = false;
   _distActive = false;
 }
 
@@ -362,6 +467,15 @@ void MotorDrive::stop(bool brake) {
   writeLevel(_in4, doBrake);
   if (_enA >= 0) analogWrite(_enA, doBrake ? _pwmRange : 0);
   if (_enB >= 0) analogWrite(_enB, doBrake ? _pwmRange : 0);
+
+  if (_has4WD) {
+    writeLevel(_rlIn1, doBrake);
+    writeLevel(_rlIn2, doBrake);
+    writeLevel(_rrIn1, doBrake);
+    writeLevel(_rrIn2, doBrake);
+    if (_enRL >= 0) analogWrite(_enRL, doBrake ? _pwmRange : 0);
+    if (_enRR >= 0) analogWrite(_enRR, doBrake ? _pwmRange : 0);
+  }
 }
 
 bool MotorDrive::driveStraight(int speed) {
@@ -662,6 +776,7 @@ void MotorDrive::update() {
   serviceStraight();
   serviceOdometry();
   serviceVelocity(millis());
+  servicePositionPID(millis());
   serviceDistance(millis());
   serviceRamp(millis());  // fresh time: the steps above can restart the ramp clock
   servicePing();
