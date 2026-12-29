@@ -1,355 +1,184 @@
 # Class Name
-
 MotorDrive	KEYWORD1
-
 MotorDriveIMU	KEYWORD1
-
 DriverMode	KEYWORD1
-
-DiagnosticsFormat	KEYWORD1
-
-DeadzoneResult	KEYWORD1
-
 ImuModel	KEYWORD1
-
 Direction	KEYWORD1
-
 ImuRaw	KEYWORD1
-
 ImuData	KEYWORD1
-
 CompassCalibration	KEYWORD1
-
+DiagnosticsFormat	KEYWORD1
+DeadzoneResult	KEYWORD1
 imu	KEYWORD1
 
-
-
 # Methods
-
 begin	KEYWORD2
-
 setEnablePins	KEYWORD2
-
+setRearEnablePins	KEYWORD2
 setDriverMode	KEYWORD2
-
+is4WD	KEYWORD2
 setTrim	KEYWORD2
-
 setMinDuty	KEYWORD2
-
 setMinPwm	KEYWORD2
-
 setMotorTrim	KEYWORD2
-
 calibrateDeadzone	KEYWORD2
-
 printDiagnostics	KEYWORD2
-
+setPositionPID	KEYWORD2
+moveToTicks	KEYWORD2
+isMovingToPosition	KEYWORD2
+cancelPositionMove	KEYWORD2
 setRampRate	KEYWORD2
-
 setPwmRange	KEYWORD2
-
 forward	KEYWORD2
-
 backward	KEYWORD2
-
 left	KEYWORD2
-
 right	KEYWORD2
-
 driveTank	KEYWORD2
-
 setPWM	KEYWORD2
-
 stop	KEYWORD2
-
 driveStraight	KEYWORD2
-
 setHeadingGain	KEYWORD2
-
 setGyroInverted	KEYWORD2
-
 distance	KEYWORD2
-
 startDistance	KEYWORD2
-
 distanceReady	KEYWORD2
-
 lastDistance	KEYWORD2
-
 smartNavigate	KEYWORD2
-
 beginGyro	KEYWORD2
-
 startGyroCalibration	KEYWORD2
-
 turnAngle	KEYWORD2
-
 cancelTurn	KEYWORD2
-
 update	KEYWORD2
-
 beginGyroSPI	KEYWORD2
-
 sleep	KEYWORD2
-
 wake	KEYWORD2
-
 beginCompass	KEYWORD2
-
 hasCompass	KEYWORD2
-
 startCompassCalibration	KEYWORD2
-
 isCompassCalibrating	KEYWORD2
-
 isCompassCalibrated	KEYWORD2
-
 getCompassCalibration	KEYWORD2
-
 setCompassCalibration	KEYWORD2
-
 setDeclination	KEYWORD2
-
 setCompassOffset	KEYWORD2
-
 setCompassFilter	KEYWORD2
-
 setHeadingTolerance	KEYWORD2
-
 headingReady	KEYWORD2
-
 getHeading	KEYWORD2
-
 pointTo	KEYWORD2
-
 moveTo	KEYWORD2
-
 setMoveSpeed	KEYWORD2
-
 isPointing	KEYWORD2
-
 isMovingToHeading	KEYWORD2
-
 headingFailed	KEYWORD2
-
 pointNorth	KEYWORD2
-
 pointNorthEast	KEYWORD2
-
 pointEast	KEYWORD2
-
 pointSouthEast	KEYWORD2
-
 pointSouth	KEYWORD2
-
 pointSouthWest	KEYWORD2
-
 pointWest	KEYWORD2
-
 pointNorthWest	KEYWORD2
-
 moveNorth	KEYWORD2
-
 moveNorthEast	KEYWORD2
-
 moveEast	KEYWORD2
-
 moveSouthEast	KEYWORD2
-
 moveSouth	KEYWORD2
-
 moveSouthWest	KEYWORD2
-
 moveWest	KEYWORD2
-
 moveNorthWest	KEYWORD2
-
 setGyroDeadband	KEYWORD2
-
 setTurnSlowdown	KEYWORD2
-
 setTurnTolerance	KEYWORD2
-
 isCalibrating	KEYWORD2
-
 isTurning	KEYWORD2
-
 isDrivingStraight	KEYWORD2
-
 hasGyro	KEYWORD2
-
 imuModel	KEYWORD2
-
 getYawDeg	KEYWORD2
-
 beginSPI	KEYWORD2
-
 connected	KEYWORD2
-
 model	KEYWORD2
-
 setGyroRange	KEYWORD2
-
 setAccelRange	KEYWORD2
-
 setSampleRate	KEYWORD2
-
 setBusClock	KEYWORD2
-
 gyroLsbPerDps	KEYWORD2
-
 accelLsbPerG	KEYWORD2
-
 readRaw	KEYWORD2
-
 read	KEYWORD2
-
 convert	KEYWORD2
-
 readGyroZRaw	KEYWORD2
-
 temperatureC	KEYWORD2
-
 enableFifo	KEYWORD2
-
 disableFifo	KEYWORD2
-
 resetFifo	KEYWORD2
-
 fifoCount	KEYWORD2
-
 fifoFrameSize	KEYWORD2
-
 readFifo	KEYWORD2
-
 fifoOverflows	KEYWORD2
-
 enableDataReadyInterrupt	KEYWORD2
-
 enableFifoOverflowInterrupt	KEYWORD2
-
 enableWakeOnMotion	KEYWORD2
-
 disableInterrupts	KEYWORD2
-
 interruptStatus	KEYWORD2
-
 isSleeping	KEYWORD2
-
 beginMag	KEYWORD2
-
 hasMag	KEYWORD2
-
 readMag	KEYWORD2
-
 writeRegister	KEYWORD2
-
 readRegisters	KEYWORD2
-
 driveArcade	KEYWORD2
-
 setWheelVelocity	KEYWORD2
-
 setWheelSpeed	KEYWORD2
-
 setWheelRPM	KEYWORD2
-
 setMaxWheelSpeed	KEYWORD2
-
 setVelocityPID	KEYWORD2
-
 setCommandTimeout	KEYWORD2
-
 speedFault	KEYWORD2
-
 attachEncoders	KEYWORD2
-
 setEncoderInverted	KEYWORD2
-
 setEncoderDebounce	KEYWORD2
-
 setOdometry	KEYWORD2
-
 setTrackWidth	KEYWORD2
-
 resetEncoders	KEYWORD2
-
 resetOdometry	KEYWORD2
-
 leftTicks	KEYWORD2
-
 rightTicks	KEYWORD2
-
 leftSpeed	KEYWORD2
-
 rightSpeed	KEYWORD2
-
 leftRPM	KEYWORD2
-
 rightRPM	KEYWORD2
-
 getPose	KEYWORD2
-
 getDistanceCm	KEYWORD2
-
 moveDistance	KEYWORD2
-
 isMovingDistance	KEYWORD2
-
 moveFailed	KEYWORD2
-
 setExternalYaw	KEYWORD2
-
 setExternalYawInverted	KEYWORD2
-
 setExternalYawTimeout	KEYWORD2
-
 useInternalYaw	KEYWORD2
-
 headingAvailable	KEYWORD2
-
 beginEchoSensor	KEYWORD2
-
 beginEchoImpl	KEYWORD2
-
 Pose	KEYWORD1
 
-
-
 # Constants
-
 DRIVER_CLASSIC_PWM	LITERAL1
-
 DRIVER_MX1508	LITERAL1
-
 IMU_NONE	LITERAL1
-
 IMU_MPU6050	LITERAL1
-
 IMU_MPU6500	LITERAL1
-
 IMU_MPU9250	LITERAL1
-
 DIR_NORTH	LITERAL1
-
 DIR_NORTHEAST	LITERAL1
-
 DIR_EAST	LITERAL1
-
 DIR_SOUTHEAST	LITERAL1
-
 DIR_SOUTH	LITERAL1
-
 DIR_SOUTHWEST	LITERAL1
-
 DIR_WEST	LITERAL1
-
 DIR_NORTHWEST	LITERAL1
-
 MOTORDRIVE_NO_NEWPING	LITERAL1
-
 MOTORDRIVE_USE_NEWPING	LITERAL1
-
 MOTORDRIVE_HAS_NEWPING	LITERAL1
-
 MOTORDRIVE_USE_PCINT	LITERAL1
