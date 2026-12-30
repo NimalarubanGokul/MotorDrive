@@ -137,6 +137,11 @@ class MotorDrive {
     void setDriverMode(DriverMode mode);
     bool is4WD() const { return _has4WD; }
 
+    // v2.4.0: used by MotorDriveServo.h
+    bool usesPwmPin(int pin) const;   // is this pin driving a motor with PWM?
+    void primePwm();                  // claim motor PWM timers (motors must be stopped)
+    bool hasSensor() const { return _hasSensor; }
+
     // v2.3.2: I2C motor driver hook
     void setI2CDriver(TwoWire &wire, uint8_t addr, I2CWriteCallback cb, void *ctx = nullptr);
 
@@ -461,7 +466,8 @@ class MotorDrive {
     void commandPct(int leftPct, int rightPct, bool ramped);
     void writeOutputs();
     void writeChannel(int pinA, int pinB, int en, long signedDuty);
-    void writeLevel(int pin, bool high);
+    void writeLevel(int pin, bool high, bool pwmPin);
+    static void outputPin(int pin, bool pwmPin);
     void serviceRamp(unsigned long nowMs);
     void serviceStraight();
     void servicePing();
