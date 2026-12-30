@@ -1,5 +1,6 @@
 // MPU-9250 only. The servo keeps facing north while you turn the robot by hand.
 // Mount the sensor far from the servo: its motor and gears disturb the compass.
+#define MOTORDRIVE_NO_NEWPING
 #include <Wire.h>
 #include <MotorDriveServo.h>
 
