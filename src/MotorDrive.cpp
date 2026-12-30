@@ -55,32 +55,69 @@ MotorDrive::~MotorDrive() {
 
 // ---------------- Setup ----------------
 
+// UNO Q / VENTUNO Q (Zephyr): pinMode() on a PWM pin takes it away from the timer
+void MotorDrive::outputPin(int pin, bool pwmPin) {
+  if (pin < 0) return;
+#if defined(ARDUINO_ARCH_ZEPHYR)
+  if (pwmPin) return;
+#else
+  (void)pwmPin;
+#endif
+  pinMode(pin, OUTPUT);
+}
+
 void MotorDrive::begin() {
-  pinMode(_in1, OUTPUT);
-  pinMode(_in2, OUTPUT);
-  pinMode(_in3, OUTPUT);
-  pinMode(_in4, OUTPUT);
-  if (_enA >= 0) pinMode(_enA, OUTPUT);
-  if (_enB >= 0) pinMode(_enB, OUTPUT);
+  outputPin(_in1, _enA < 0);
+  outputPin(_in2, _enA < 0);
+  outputPin(_in3, _enB < 0);
+  outputPin(_in4, _enB < 0);
+  outputPin(_enA, true);
+  outputPin(_enB, true);
 
   if (_has4WD) {
-    if (_rlIn1 >= 0) pinMode(_rlIn1, OUTPUT);
-    if (_rlIn2 >= 0) pinMode(_rlIn2, OUTPUT);
-    if (_rrIn1 >= 0) pinMode(_rrIn1, OUTPUT);
-    if (_rrIn2 >= 0) pinMode(_rrIn2, OUTPUT);
-    if (_enRL >= 0) pinMode(_enRL, OUTPUT);
-    if (_enRR >= 0) pinMode(_enRR, OUTPUT);
+    outputPin(_rlIn1, _enRL < 0);
+    outputPin(_rlIn2, _enRL < 0);
+    outputPin(_rrIn1, _enRR < 0);
+    outputPin(_rrIn2, _enRR < 0);
+    outputPin(_enRL, true);
+    outputPin(_enRR, true);
   }
 
   for (uint8_t i = 0; i < _channelCount; i++) {
     if (!_channels[i].active || _channels[i].useI2C) continue;
-    if (_channels[i].pinA >= 0) pinMode(_channels[i].pinA, OUTPUT);
-    if (_channels[i].pinB >= 0) pinMode(_channels[i].pinB, OUTPUT);
-    if (_channels[i].enPin >= 0) pinMode(_channels[i].enPin, OUTPUT);
+    bool pwm = _channels[i].enPin < 0;
+    outputPin(_channels[i].pinA, pwm);
+    outputPin(_channels[i].pinB, pwm);
+    outputPin(_channels[i].enPin, true);
   }
 
   _begun = true;
   stop(false);
+}
+
+bool MotorDrive::usesPwmPin(int pin) const {
+  if (pin < 0) return false;
+  auto side = [pin](int a, int b, int en) {
+    return en >= 0 ? pin == en : (pin == a || pin == b);
+  };
+  if (_driverMode != DRIVER_I2C) {
+    if (side(_in1, _in2, _enA) || side(_in3, _in4, _enB)) return true;
+    if (_has4WD && (side(_rlIn1, _rlIn2, _enRL) || side(_rrIn1, _rrIn2, _enRR))) return true;
+  }
+  for (uint8_t i = 0; i < _channelCount; i++) {
+    const MotorChannel &ch = _channels[i];
+    if (ch.active && !ch.useI2C && side(ch.pinA, ch.pinB, ch.enPin)) return true;
+  }
+  return false;
+}
+
+void MotorDrive::primePwm() {
+  if (!_begun || _curL != 0 || _curR != 0 || _driverMode == DRIVER_I2C) return;
+  int pins[] = {_enA >= 0 ? _enA : _in1, _enA >= 0 ? -1 : _in2,
+                _enB >= 0 ? _enB : _in3, _enB >= 0 ? -1 : _in4};
+  for (uint8_t i = 0; i < 4; i++) {
+    if (pins[i] >= 0) analogWrite(pins[i], 0);
+  }
 }
 
 void MotorDrive::setEnablePins(int enA, int enB) {
@@ -93,8 +130,8 @@ void MotorDrive::setRearEnablePins(int enRL, int enRR) {
   _enRL = enRL;
   _enRR = enRR;
   if (_begun) {
-    if (_enRL >= 0) pinMode(_enRL, OUTPUT);
-    if (_enRR >= 0) pinMode(_enRR, OUTPUT);
+    outputPin(_enRL, true);
+    outputPin(_enRR, true);
   }
 }
 
@@ -129,9 +166,9 @@ bool MotorDrive::addMotor(int pinA, int pinB, uint8_t side, int enPin, bool inve
   ch.useI2C = false;
   ch.active = true;
   if (_begun) {
-    if (pinA >= 0) pinMode(pinA, OUTPUT);
-    if (pinB >= 0) pinMode(pinB, OUTPUT);
-    if (enPin >= 0) pinMode(enPin, OUTPUT);
+    outputPin(pinA, enPin < 0);
+    outputPin(pinB, enPin < 0);
+    outputPin(enPin, true);
   }
   return true;
 }
@@ -395,13 +432,16 @@ long MotorDrive::pctToDuty(int pct, uint8_t maxPwm) const {
   return (pct < 0) ? -duty : duty;
 }
 
-void MotorDrive::writeLevel(int pin, bool high) {
-#if defined(ARDUINO_ARCH_ESP32)
+void MotorDrive::writeLevel(int pin, bool high, bool pwmPin) {
+  if (pin < 0) return;
+#if defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_ZEPHYR)
   // A pin used by analogWrite() stays on the PWM peripheral, so set levels the same way
-  if (_enA < 0) {
+  if (pwmPin) {
     analogWrite(pin, high ? _pwmRange : 0);
     return;
   }
+#else
+  (void)pwmPin;
 #endif
   digitalWrite(pin, high ? HIGH : LOW);
 }
@@ -412,18 +452,18 @@ void MotorDrive::writeChannel(int pinA, int pinB, int en, long signedDuty) {
   int idle   = (signedDuty >= 0) ? pinB : pinA;
 
   if (en >= 0) {
-    writeLevel(active, duty > 0);
-    writeLevel(idle, false);
+    writeLevel(active, duty > 0, false);
+    writeLevel(idle, false, false);
     analogWrite(en, (int)duty);
     return;
   }
 
   if (duty == 0) {
-    writeLevel(pinA, false);
-    writeLevel(pinB, false);
+    writeLevel(pinA, false, true);
+    writeLevel(pinB, false, true);
     return;
   }
-  writeLevel(idle, false);
+  writeLevel(idle, false, true);
   analogWrite(active, (int)duty);
 }
 
@@ -543,18 +583,18 @@ void MotorDrive::stop(bool brake) {
     _i2cCb(*_i2cWire, _i2cAddr, 0, 0, _i2cCtx);
     _i2cCb(*_i2cWire, _i2cAddr, 1, 0, _i2cCtx);
   } else {
-    writeLevel(_in1, doBrake);
-    writeLevel(_in2, doBrake);
-    writeLevel(_in3, doBrake);
-    writeLevel(_in4, doBrake);
+    writeLevel(_in1, doBrake, _enA < 0);
+    writeLevel(_in2, doBrake, _enA < 0);
+    writeLevel(_in3, doBrake, _enB < 0);
+    writeLevel(_in4, doBrake, _enB < 0);
     if (_enA >= 0) analogWrite(_enA, doBrake ? _pwmRange : 0);
     if (_enB >= 0) analogWrite(_enB, doBrake ? _pwmRange : 0);
 
     if (_has4WD) {
-      writeLevel(_rlIn1, doBrake);
-      writeLevel(_rlIn2, doBrake);
-      writeLevel(_rrIn1, doBrake);
-      writeLevel(_rrIn2, doBrake);
+      writeLevel(_rlIn1, doBrake, _enRL < 0);
+      writeLevel(_rlIn2, doBrake, _enRL < 0);
+      writeLevel(_rrIn1, doBrake, _enRR < 0);
+      writeLevel(_rrIn2, doBrake, _enRR < 0);
       if (_enRL >= 0) analogWrite(_enRL, doBrake ? _pwmRange : 0);
       if (_enRR >= 0) analogWrite(_enRR, doBrake ? _pwmRange : 0);
     }
@@ -569,8 +609,8 @@ void MotorDrive::stop(bool brake) {
       }
     } else {
       bool chBrake = brake && (ch.enPin >= 0 || _driverMode == DRIVER_MX1508);
-      if (ch.pinA >= 0) writeLevel(ch.pinA, chBrake);
-      if (ch.pinB >= 0) writeLevel(ch.pinB, chBrake);
+      writeLevel(ch.pinA, chBrake, ch.enPin < 0);
+      writeLevel(ch.pinB, chBrake, ch.enPin < 0);
       if (ch.enPin >= 0) analogWrite(ch.enPin, chBrake ? _pwmRange : 0);
     }
   }
