@@ -2,7 +2,7 @@
 
 # MotorDrive
 
-**Latest Release:** `v2.4.0` — [GitHub Repository]([https://github.com](https://github.com/NimalarubanGokul/MotorDrive/)) | [Arduino Library List](https://arduinolibraries.info)
+**Latest Release:** `v2.4.0` — [GitHub Repository](https://github.com/NimalarubanGokul/MotorDrive/)) | [Arduino Library List](https://arduinolibraries.info)
 
 
 Arduino library for dual DC motor drivers (**L298N**, **L293D**, **TB6612FNG**, **MX1508 / TC1508A**,
