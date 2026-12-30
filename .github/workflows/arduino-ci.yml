@@ -56,6 +56,16 @@ jobs:
             fqbn: arduino:renesas_uno:unor4wifi
             core_url: ""
             core_pkg: arduino:renesas_uno
+          - name: stm32-nucleo-f401re
+            fqbn: STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F401RE
+            core_url: https://github.com/stm32duino/BoardManagerFiles/raw/main/package_stmicroelectronics_index.json
+            core_pkg: STMicroelectronics:stm32
+            plain_flags: true
+          - name: uno-q
+            fqbn: arduino:zephyr:unoq
+            core_url: ""
+            core_pkg: arduino:zephyr
+            plain_flags: true
 
     steps:
       - name: Checkout repository
@@ -92,6 +102,7 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install "${{ matrix.target.core_pkg }}"
           arduino-cli lib install NewPing || true
+          arduino-cli lib install Servo
 
       - name: Link MotorDrive into Arduino libraries folder
         shell: bash
@@ -111,11 +122,12 @@ jobs:
           for sketch in examples/*/*.ino; do
             count=$((count + 1))
             echo "::group::Compiling ${sketch} for ${{ matrix.target.fqbn }}"
-            if ! arduino-cli compile \
-              --fqbn "${{ matrix.target.fqbn }}" \
-              --warnings all \
-              --build-property "compiler.cpp.extra_flags=-Wall -Wextra" \
-              "${sketch}"; then
+            flags=(--warnings all)
+            # Overriding extra_flags can drop a core's own flags, so skip it on those
+            if [ "${{ matrix.target.plain_flags }}" != "true" ]; then
+              flags+=(--build-property "compiler.cpp.extra_flags=-Wall -Wextra")
+            fi
+            if ! arduino-cli compile --fqbn "${{ matrix.target.fqbn }}" "${flags[@]}" "${sketch}"; then
               echo "::error::Failed compiling ${sketch} on ${{ matrix.target.name }}"
               failures=$((failures + 1))
             fi
