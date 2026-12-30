@@ -43,6 +43,53 @@ robot.update();
 robot.printDiagnostics(Serial, MotorDrive::DiagnosticsFormat::CSV);
 ```
 
+## Servos and radar (v2.4.0)
+
+```cpp
+#include <MotorDriveServo.h>
+
+MotorDriveServo servo;
+MotorDriveRadar radar(robot, servo);
+
+robot.begin();                              // before attach()
+robot.beginEchoSensor(7, 2);
+servo.attach(9, SERVO_SG90, &robot);        // checks for timer clashes
+radar.startScan();                          // then call radar.update() in loop()
+```
+
+| Model | Use for |
+|---|---|
+| `SERVO_SG90`, `SERVO_MG90` | SG90, MG90, MG90S |
+| `SERVO_MG995`, `SERVO_MG996R` | MG995, MG996, MG996R |
+| `SERVO_CONTINUOUS` | 360 degree versions (`spin()`, `setStopPulse()`) |
+| `SERVO_GENERIC` | Anything else; then `setPulseRange()` and `setRange()` |
+
+**Power:** MG995 / MG996R can draw over an amp. Use a separate 5-6 V supply with a common ground.
+
+| Class | Methods |
+|---|---|
+| `MotorDriveServo` | `write`, `moveTo`, `startSweep`, `spin`, `writeMicroseconds`, `setPulseRange`, `setLimits`, `setTrim`, `setInverted`, `detach` |
+| `MotorDriveTurret` | `faceBearing`, `faceHeading`, `faceNorth` ... `faceNorthWest`, `holdDirection`, `outOfRange` |
+| `MotorDriveRadar` | `startScan`, `scanOnce`, `trackNearest`, `navigate`, `nearestDistance`, `clearestBearing`, `obstacleWithin`, `saveBaseline`, `changedPoints`, `motionBearing`, `pointXY`, `worldXY`, `headingAt`, `printSweep`, `streamTo` |
+
+Bearings are relative to the robot: 0 is ahead, positive is right. Servo angle 90 faces front
+(`setForwardAngle()`); if left and right are swapped, call `servo.setInverted(true)`.
+
+### Timer clashes
+
+| Board | What happens | What to do |
+|---|---|---|
+| Uno / Nano (ATmega328) | Servo library stops PWM on D9, D10 | Keep motor PWM off D9/D10 |
+| Mega | Stops PWM on D44-D46 | Keep motor PWM off those pins |
+| ESP32 | None expected: servos get a 50 Hz LEDC timer | Call `robot.begin()` first |
+| STM32 | Servo uses TIM2 by default | Keep motor PWM off TIM2 pins |
+| UNO R4, UNO Q, VENTUNO Q | Handled by the Servo library (1.3.0+ for the Q boards) | Call `robot.begin()` first |
+
+`attach()` returns false with `SERVO_TIMER_CONFLICT` for the AVR and STM32 cases when given the robot.
+
+On UNO Q, `analogWrite()` currently misroutes D12/D13 and D20/D21, so use D3, D5, D6, D9-D11.
+The Q boards use 3.3 V logic; check your sonar echo voltage.
+
 ## Wokwi simulations
 
 Ready-made Arduino Uno projects are in `extras/wokwi/`. LEDs stand in for the motor driver
