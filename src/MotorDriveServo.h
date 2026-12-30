@@ -404,7 +404,7 @@ typedef void (*RadarPointCallback)(int bearingDeg, int cm);
 
 class MotorDriveRadar : public MotorDriveTurret {
   public:
-    static const int NO_ECHO = 999;
+    static const int NO_READING = 999;
 
     MotorDriveRadar(MotorDrive& robot, MotorDriveServo& servo)
       : MotorDriveTurret(robot, servo) { setArc(-90, 90, 10); }
@@ -424,7 +424,7 @@ class MotorDriveRadar : public MotorDriveTurret {
     void streamTo(Stream* out) { _out = out; }     // "servoAngle,cm." for radar displays
 
     void clear() {
-      for (uint8_t i = 0; i < MOTORDRIVE_RADAR_MAX_POINTS; i++) _data[i] = _base[i] = NO_ECHO;
+      for (uint8_t i = 0; i < MOTORDRIVE_RADAR_MAX_POINTS; i++) _data[i] = _base[i] = NO_READING;
       _hasBaseline = false;
       _phase = PHASE_MOVE;
       _index = 0;
@@ -453,7 +453,7 @@ class MotorDriveRadar : public MotorDriveTurret {
     // Results
     uint8_t pointCount() const { return _count; }
     int bearingAt(uint8_t i) const { return _from + (int)i * _step; }
-    int distanceAt(uint8_t i) const { return i < _count ? (int)_data[i] : (int)NO_ECHO; }
+    int distanceAt(uint8_t i) const { return i < _count ? (int)_data[i] : (int)NO_READING; }
     int distanceAtBearing(int bearing) const {
       int i = (bearing - _from + _step / 2) / _step;
       return distanceAt((uint8_t)constrain(i, 0, (int)_count - 1));
@@ -511,7 +511,7 @@ class MotorDriveRadar : public MotorDriveTurret {
 
     // Mapping. x forward, y left, in cm.
     bool pointXY(uint8_t i, float &x, float &y) const {
-      if (distanceAt(i) >= NO_ECHO) return false;
+      if (distanceAt(i) >= NO_READING) return false;
       float b = bearingAt(i) / 57.29578f;
       x = _data[i] * cos(b);
       y = -(float)_data[i] * sin(b);
@@ -634,13 +634,13 @@ class MotorDriveRadar : public MotorDriveTurret {
           break;
         case PHASE_PING_WAIT:
           if (_robot.distanceReady()) record(_robot.lastDistance());
-          else if (millis() - _pingMs > 1000) record(NO_ECHO);
+          else if (millis() - _pingMs > 1000) record(NO_READING);
           break;
       }
     }
 
     void record(int cm) {
-      _data[_index] = (uint16_t)constrain(cm, 0, (int)NO_ECHO);
+      _data[_index] = (uint16_t)constrain(cm, 0, (int)NO_READING);
       if (_callback) _callback(bearingAt(_index), cm);
       if (_out) {
         _out->print((int)_servo.read());
