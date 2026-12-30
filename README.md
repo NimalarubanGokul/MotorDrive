@@ -2,6 +2,9 @@
 
 # MotorDrive
 
+**Latest Release:** `v2.4.0` — Available on the [Arduino Library Manager](https://arduinolibraries.info)
+
+
 Arduino library for dual DC motor drivers (**L298N**, **L293D**, **TB6612FNG**, **MX1508 / TC1508A**,
 custom **I2C** callbacks, and 1-to-N channel arrays) with optional **NewPing** ultrasonic sensing
 and **MPU-6050 / 6500 / 9250** gyro control.
