@@ -1,9 +1,21 @@
 [![Arduino CI](https://github.com/NimalarubanGokul/MotorDrive/actions/workflows/arduino-ci.yml/badge.svg)](https://github.com/NimalarubanGokul/MotorDrive/actions/workflows/arduino-ci.yml)
 
+
 # MotorDrive
 
-**Latest Release:** `v2.4.0` — [GitHub Repository](https://github.com/NimalarubanGokul/MotorDrive/) | [Arduino Library List](https://arduinolibraries.info)
+**Latest release:** [download the newest version](https://github.com/NimalarubanGokul/MotorDrive/releases/latest)
 
+## Links
+
+- [MotorDrive documentation website](https://nimalarubangokul.github.io/MotorDrive/)
+- [MotorDrive source code on GitHub](https://github.com/NimalarubanGokul/MotorDrive)
+- [All releases and downloads](https://github.com/NimalarubanGokul/MotorDrive/releases)
+- [Changelog](https://github.com/NimalarubanGokul/MotorDrive/blob/main/CHANGELOG.md)
+- [Example sketches](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples)
+- [Report a bug or ask for a feature](https://github.com/NimalarubanGokul/MotorDrive/issues)
+- [MotorDrive on arduinolibraries.info](https://www.arduinolibraries.info/libraries/motor-drive)
+
+Install from the Arduino IDE: open **Library Manager**, search for `MotorDrive` and choose the one by Nimalaruban Gokul.
 
 Arduino library for dual DC motor drivers (**L298N**, **L293D**, **TB6612FNG**, **MX1508 / TC1508A**,
 custom **I2C** callbacks, and 1-to-N channel arrays) with optional **NewPing** ultrasonic sensing
@@ -93,6 +105,46 @@ Bearings are relative to the robot: 0 is ahead, positive is right. Servo angle 9
 On UNO Q, `analogWrite()` currently misroutes D12/D13 and D20/D21, so use D3, D5, D6, D9-D11.
 The Q boards use 3.3 V logic; check your sonar echo voltage.
 
+## Examples
+
+| Sketch | What it shows |
+|---|---|
+| [01_BasicDrive](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/01_BasicDrive) | Check motor directions and set minimum duty |
+| [02_TankAndCurves](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/02_TankAndCurves) | Tank drive, curves, raw PWM and acceleration ramping |
+| [03_GyroTurn90](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/03_GyroTurn90) | Gyro straight-line driving and 90 degree turns |
+| [04_ObstacleAvoidance](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/04_ObstacleAvoidance) | Ultrasonic obstacle avoidance |
+| [05_DistanceMonitor](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/05_DistanceMonitor) | Non-blocking median distance readout |
+| [06_CompassCalibration](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/06_CompassCalibration) | MPU9250 magnetometer calibration |
+| [07_PointDirections](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/07_PointDirections) | Point the rover in 8 compass directions |
+| [08_MoveDirections](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/08_MoveDirections) | Drive north, east, south and west |
+| [09_RawDataAndTemperature](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/09_RawDataAndTemperature) | Raw IMU data and chip temperature |
+| [10_FifoAndSpeed](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/10_FifoAndSpeed) | IMU FIFO buffer and sample rate |
+| [11_DataReadyInterrupt](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/11_DataReadyInterrupt) | IMU data-ready interrupt |
+| [12_SleepAndWakeOnMotion](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/12_SleepAndWakeOnMotion) | Sleep and wake-on-motion |
+| [13_SPI](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/13_SPI) | MPU6500 / MPU9250 over SPI |
+| [14_EncoderOdometry](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/14_EncoderOdometry) | Wheel encoders, odometry and distance moves |
+| [15_VelocityPID](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/15_VelocityPID) | Wheel RPM control with PID |
+| [16_ArcadeJoystick](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/16_ArcadeJoystick) | Arcade drive with an analog joystick |
+| [17_SerialCmdVel](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/17_SerialCmdVel) | Velocity commands for ROS and SLAM bridges |
+| [18_ExternalYaw](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/18_ExternalYaw) | Use yaw from an external IMU or filter |
+| [19_NonBlockingSonar](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/19_NonBlockingSonar) | Interrupt-timed HC-SR04 ultrasonic sensor |
+| [20_DeadzoneCalibration](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/20_DeadzoneCalibration) | Motor deadzone calibration |
+| [21_ServoBasics](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/21_ServoBasics) | SG90, MG90, MG995 and MG996R servo control |
+| [22_ServoRadar](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/22_ServoRadar) | Ultrasonic servo radar |
+| [23_RadarNavigate](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/23_RadarNavigate) | Radar-guided obstacle navigation |
+| [24_CompassTurret](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/24_CompassTurret) | Servo turret that keeps facing north |
+
+## Source files
+
+- [MotorDrive.cpp](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDrive.cpp)
+- [MotorDrive.h](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDrive.h)
+- [MotorDriveIMU.cpp](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDriveIMU.cpp)
+- [MotorDriveIMU.h](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDriveIMU.h)
+- [MotorDriveISR.cpp](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDriveISR.cpp)
+- [MotorDriveISR.h](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDriveISR.h)
+- [MotorDriveMotion.cpp](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDriveMotion.cpp)
+- [MotorDriveServo.h](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDriveServo.h)
+
 ## Wokwi simulations
 
 Ready-made Arduino Uno projects are in `extras/wokwi/`. LEDs stand in for the motor driver
@@ -175,7 +227,7 @@ Mount it flat, chip facing up (or call `setGyroInverted(true)`). Call `Wire.begi
 | `stop(brake)` | Immediate. Brakes on MX1508 and on ENA/ENB wiring |
 | `setTrim(l, r)` / `setMotorTrim(l, r)` | Max PWM per side, 0-255 (default 255, 255) |
 | `setMinDuty(pwm)` / `setMinPwm(pwm)` | Maps 1-100 % onto min..max |
-| `calibrateDeadzone(start, max, stepMs)` | Finds breakout PWM using encoders or gyro yaw |
+| `calibrateDeadzone(start, max, stepMs)` | Finds breakout PWM using encoders or gyro yaw; values are 0-255 at any PWM range |
 | `printDiagnostics(stream, fmt)` | Streams `CSV` or `DIAGRAM` telemetry |
 | `setPositionPID(kp, ki, kd, tol)` | Configures closed-loop tick positioning |
 | `moveToTicks(l, r, maxSpeed)` | Non-blocking tick-target PID move |
@@ -199,7 +251,7 @@ Notes below reflect repository inspection and local CI configuration rather than
 | Capability | `MotorDrive` | `AlashMotorControlLite` | `PWMMotorControl` |
 |---|---|---|---|
 | Driver support | Classic PWM, MX1508, 4WD, I2C hook, 1..N | Multi-mode PWM control | PWM motor control |
-| CI build matrix | AVR, ESP32, Renesas UNO R4 | Workflow included | Varies by release |
+| CI build matrix | AVR, ESP32, Renesas UNO R4, STM32, UNO Q | Workflow included | Varies by release |
 | Calibration & diagnostics | Deadzone scan, CSV/diagram stream | Example-focused | Telemetry/IMU focus |
 | Browser simulation | `extras/wokwi/` rigs | Not verified here | Not verified here |
 
@@ -314,4 +366,4 @@ Use `MOTORDRIVE_NO_NEWPING` the same way to turn it off.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/NimalarubanGokul/MotorDrive/blob/main/LICENSE)
