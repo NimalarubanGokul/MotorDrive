@@ -21,6 +21,53 @@ Arduino library for dual DC motor drivers (**L298N**, **L293D**, **TB6612FNG**, 
 custom **I2C** callbacks, and 1-to-N channel arrays) with optional **NewPing** ultrasonic sensing
 and **MPU-6050 / 6500 / 9250** gyro control.
 
+## MotorDriveLite (v2.5.0)
+
+For sketches that only need to turn motors: speed and ramping for 1 to N motors, on the same
+L298N, L293D, TB6612FNG, MX1508 and I2C drivers. Each motor uses 8 bytes of RAM.
+
+```cpp
+#include <MotorDriveLite.h>
+
+MotorLite motors[] = { MotorLite(5, 6), MotorLite(9, 10) };   // add as many as you need
+MotorDriveLite drive(motors, DRIVER_MX1508);
+
+void setup() {
+  drive.begin();
+  drive.setRamp(150);        // percent per second
+  drive.forward(70);
+}
+
+void loop() {
+  drive.update();            // runs the ramp
+}
+```
+
+| Wiring | Declare as |
+|---|---|
+| IN1, IN2 on PWM pins | `MotorLite(in1, in2)` |
+| IN1, IN2 plus a PWM enable pin | `MotorLite(in1, in2, en)` |
+| I2C or other custom driver | `MotorLite()` plus `setWriter(fn)` |
+
+| Method | Notes |
+|---|---|
+| `setSpeed(motor, pct)`, `setAll(pct)` | -100 to 100; motors are numbered from 0 |
+| `driveTank(l, r)`, `forward`, `backward`, `left`, `right` | Even motors are left, odd are right; change with `setRightSide()` |
+| `stop(brake)`, `stopMotor(motor, brake)` | Immediate |
+| `setLimits(motor, min, max)`, `setAllLimits(min, max)` | 0-255 PWM, per motor |
+| `setInverted(motor, true)` | Fixes a motor wired backwards |
+| `setRamp(pctPerSec)`, `update()`, `isRamping()` | 0 turns ramping off |
+| `speed(motor)`, `targetSpeed(motor)` | Current and requested speed |
+
+A custom driver callback receives `(motor, duty from -255 to 255, brake)`.
+
+**Smallest build on AVR:** Arduino compiles every file in a library, so installing the full
+library can still link `Wire` buffers into a Lite sketch. To avoid that, copy `MotorDriveLite.h`
+and `MotorDriveLite.cpp` into your sketch folder and use `#include "MotorDriveLite.h"`.
+
+Lite uses 8-bit PWM and has no sensor, servo or navigation features. It does not check timer
+clashes with other libraries. On UNO Q, avoid PWM on D12/D13 and D20/D21.
+
 ## Quick start
 
 ```cpp
@@ -133,9 +180,14 @@ The Q boards use 3.3 V logic; check your sonar echo voltage.
 | [22_ServoRadar](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/22_ServoRadar) | Ultrasonic servo radar |
 | [23_RadarNavigate](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/23_RadarNavigate) | Radar-guided obstacle navigation |
 | [24_CompassTurret](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/24_CompassTurret) | Servo turret that keeps facing north |
+| [25_LiteOneMotor](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/25_LiteOneMotor) | MotorDriveLite with one motor |
+| [26_LiteTwoMotors](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/26_LiteTwoMotors) | MotorDriveLite two-wheel robot |
+| [27_LiteManyMotors](https://github.com/NimalarubanGokul/MotorDrive/tree/main/examples/27_LiteManyMotors) | MotorDriveLite with four or more motors |
 
 ## Source files
 
+- [MotorDriveLite.cpp](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDriveLite.cpp)
+- [MotorDriveLite.h](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDriveLite.h)
 - [MotorDrive.cpp](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDrive.cpp)
 - [MotorDrive.h](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDrive.h)
 - [MotorDriveIMU.cpp](https://github.com/NimalarubanGokul/MotorDrive/blob/main/src/MotorDriveIMU.cpp)
