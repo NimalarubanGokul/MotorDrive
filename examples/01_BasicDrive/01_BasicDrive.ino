@@ -11,7 +11,7 @@ void setup() {
   // drive.setEnablePins(10, 11);
 
   drive.begin();
-  drive.setTrim(200, 175);  // max PWM per side
+  drive.setTrim(255, 255);  // max PWM per side; lower the faster one
   drive.setMinDuty(70);     // raise until 1% just moves the wheels
 
   Serial.println("Forward");  drive.forward(65);  delay(1200); drive.stop(true); delay(600);
