@@ -1,9 +1,7 @@
 # Changelog
 
 ## 2.4.1
-- Fixed: `calibrateDeadzone()` mixed two PWM scales when `setPwmRange()` was not 255, so the saved minimum duty was too high. Arguments and results are now always 0-255. Reported by J-M-L on the Arduino Forum.
-- `01_BasicDrive` uses the 255/255 trim that has been the library default since 2.1.1.
-
+- Fixed: `calibrateDeadzone()` mixed two PWM scales when `setPwmRange()` was not 255, so the saved minimum duty was too high. Arguments and results are now always 0-255.
 ## 2.4.0
 - Added `MotorDriveServo.h`: servo presets (SG90, MG90, MG995, MG996R, continuous), turret aiming by bearing or compass heading, and ultrasonic radar (scan, track, motion detection, mapping, navigation).
 - Added STM32 and Zephyr (UNO Q, VENTUNO Q) architectures. New dependency: Servo.
