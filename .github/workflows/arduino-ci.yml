@@ -136,3 +136,19 @@ jobs:
           echo "Compiled ${count} sketches on ${{ matrix.target.name }} with ${failures} failure(s)."
           test "${count}" -gt 0
           test "${failures}" -eq 0
+
+      # Same Lite sketch without the rest of the library: compare the two size reports
+      - name: MotorDriveLite size on its own (Uno)
+        if: matrix.target.name == 'avr-uno'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="${RUNNER_TEMP}/LiteOnly"
+          mkdir -p "${dir}"
+          cp src/MotorDriveLite.h src/MotorDriveLite.cpp "${dir}/"
+          sed 's/#include <MotorDriveLite.h>/#include "MotorDriveLite.h"/' \
+            examples/26_LiteTwoMotors/26_LiteTwoMotors.ino > "${dir}/LiteOnly.ino"
+          echo "--- with the full library installed"
+          arduino-cli compile --fqbn arduino:avr:uno examples/26_LiteTwoMotors
+          echo "--- two files only"
+          arduino-cli compile --fqbn arduino:avr:uno "${dir}"
