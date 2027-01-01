@@ -238,7 +238,7 @@ MotorDrive::DeadzoneResult MotorDrive::calibrateDeadzone(uint8_t startPwm,
   long startL = leftTicks();
   float startYaw = _yawDeg;
   for (uint16_t pwm = startPwm; pwm <= maxPwm; pwm += 2) {
-    setPWM((long)pwm, 0);
+    setPWM(scalePwm((uint8_t)pwm), 0);  // 0-255 scale -> PWM range
     unsigned long t0 = millis();
     while (millis() - t0 < stepMs) {
       update();
@@ -259,7 +259,7 @@ MotorDrive::DeadzoneResult MotorDrive::calibrateDeadzone(uint8_t startPwm,
   long startR = rightTicks();
   startYaw = _yawDeg;
   for (uint16_t pwm = startPwm; pwm <= maxPwm; pwm += 2) {
-    setPWM(0, (long)pwm);
+    setPWM(0, scalePwm((uint8_t)pwm));
     unsigned long t0 = millis();
     while (millis() - t0 < stepMs) {
       update();
