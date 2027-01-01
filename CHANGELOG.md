@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.5.0
+- Added `MotorDriveLite.h/.cpp`: speed control and ramping for 1 to N motors, with no dependencies beyond `Arduino.h`. Per-motor PWM limits and inversion, differential drive helpers, and a callback for I2C drivers.
+- Examples 25-27.
+
 ## 2.4.1
 - Fixed: `calibrateDeadzone()` mixed two PWM scales when `setPwmRange()` was not 255, so the saved minimum duty was too high. Arguments and results are now always 0-255.
 ## 2.4.0
